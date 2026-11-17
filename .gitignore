@@ -1,6 +1,8 @@
 # Python bytecode files
 __pycache__/
 *.py[cod]
+.temp/
+_todo.md
 
 # Virtual environment
 venv/
@@ -16,9 +18,11 @@ env/
 
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
+checkpoints/
 
 # Data files (data used for training or testing)
 *.log
+examples/
 
 # TensorBoard logs
 runs/
@@ -37,7 +41,6 @@ Thumbs.db
 nosetests.xml
 coverage.xml
 *.cover
-*.log
 
 # Compiled extension modules
 *.so

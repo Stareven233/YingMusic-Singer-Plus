@@ -1,123 +1,112 @@
-# ============ Core ML / PyTorch ============
+# 单卡本地推理的直接依赖；具体版本需结合 Python、PyTorch 和 CUDA 组合验证。
+# 复用环境请参阅 LOCAL_INFERENCE_NOTES.md；不要用整份锁定清单覆盖已验证的 .venv。
 torch==2.6.0
 torchaudio==2.6.0
-torchvision==0.21.0
-lightning==2.6.1
-pytorch-lightning==2.5.5
-accelerate==1.12.0
-transformers==4.57.6
-tokenizers==0.22.2
-safetensors==0.6.2
-peft==0.11.1
-bitsandbytes==0.48.1
-diffusers==0.36.0
-datasets==2.21.0
-sentencepiece==0.2.1
-
-# ============ Audio Processing ============
-librosa==0.10.2.post1
-soundfile==0.13.1
-torchcrepe==0.0.24
-encodec==0.1.1
-descript-audio-codec==1.0.0
-descript-audiotools==0.7.2
-vocos==0.1.0
-julius==0.2.7
-lameenc==1.8.1
-pyloudnorm==0.1.1
-pydub==0.25.1
-sox==1.5.0
-soxr==1.0.0
-nnaudio==0.3.3
-av==16.0.1
-audioread==3.0.1
-resampy==0.4.3
-pystoi==0.4.1
-torch-stoi==0.2.3
-torch-complex==0.4.4
-audiobox-aesthetics==0.0.4
-torchcodec==0.10.0
-
-# ============ Music / MIDI ============
-music21==9.9.1
-pretty-midi==0.2.11
-midi2audio==0.1.1
-mido==1.3.3
-pylrc==0.1.2
-
-# ============ Chinese NLP / TTS ============
-pypinyin==0.55.0
-cn2an==0.5.23
-phonemizer==3.3.0
-jieba==0.42.1
-zhconv==1.4.3
-zhon==2.1.1
-py3langid==0.3.0
-segments==2.3.0
-
-# ============ Model Hubs ============
-huggingface-hub==0.35.3
-modelscope==1.32.0
-
-# ============ Neural Net Utilities ============
-einops==0.8.1
-einops-exts==0.0.4
-einx==0.3.0
-ema-pytorch==0.7.7
-rotary-embedding-torch==0.8.9
-vector-quantize-pytorch==1.23.2
-x-transformers==2.1.2
-x-clip==0.14.4
-alias-free-torch==0.0.6
-loralib==0.1.2
-torchdiffeq==0.2.5
-torchsde==0.2.6
-kornia==0.8.2
-clean-fid==0.1.35
-clip-anytorch==2.6.0
-
-# ============ Config / CLI ============
 hydra-core==1.3.2
 omegaconf==2.3.0
-fire==0.7.1
-argbind==0.3.9
-prefigure==0.0.10
-gin-config==0.5.0
-ml-collections==1.1.0
-easydict==1.13
-pyyaml==6.0.3
-
-# ============ Web / API (Gradio) ============
-gradio
-
-# ============ Monitoring / Logging ============
-wandb==0.22.1
-loguru==0.7.3
-
-# ============ Data / Science ============
-
-scipy==1.15.3
-pandas==2.2.3
-scikit-learn==1.7.2
-scikit-image==0.25.2
-matplotlib==3.10.8
-pillow==12.1.1
-
-# ============ Misc Utilities ============
-tqdm==4.67.1
-regex==2025.9.18
-ftfy==6.3.1
-unidecode==1.3.8
-rapidfuzz==2.13.7
-mutagen==1.47.0
-numba==0.62.1
+einops==0.8.1
+einops-exts==0.0.4  # VAE 的 adp.py 在导入阶段就需要，不能去掉。
+ema-pytorch==0.7.7
+huggingface-hub==0.35.3
+librosa==0.10.2.post1
+numpy
+scipy
+soundfile==0.13.1
+x-transformers==2.1.2
+torchdiffeq==0.2.5
+safetensors==0.6.2
+descript-audio-codec==1.0.0
+alias-free-torch==0.0.6
+vector-quantize-pytorch==1.23.2
+# torchcrepe==0.0.24  # 当前推理使用 SOME 旋律提取器，不使用 CREPE。
 onnxruntime==1.23.2
-protobuf
-qwen-omni-utils==0.0.8
-muq==0.1.0
-pylance==0.23.2
-proces==0.1.7
-groovy==0.1.2
-randomname==0.2.1
-submitit==1.5.4
+transformers==4.57.6
+tokenizers==0.22.2
 inflect==7.5.0
+cn2an==0.5.23
+jieba==0.42.1
+pypinyin==0.55.0
+phonemizer==3.3.0
+py3langid==0.3.0
+segments==2.3.0
+regex==2025.9.18
+unidecode==1.3.8
+tqdm==4.67.1
+
+# phonemizer 还需要 eSpeak NG 的 DLL 和语言数据；Windows 可在虚拟环境使用以下包提供。
+# espeakng-loader==0.2.4
+# Python 导入名 dac 由 descript-audio-codec 提供，不要安装名为 dac 的其它包。
+
+# 单卡 JSONL 推理脚本只用到 tqdm、torch、torchaudio 和 huggingface-hub；
+# datasets 仅 lyric_edit_bench 评测模式需要，JSONL 推理不用，不装。
+#
+# ===== 以下包属于网页界面、训练、评测或其它模型，不是本地单卡合成的直接依赖 =====
+# torchvision==0.21.0  # 此推理链不使用 torchvision。
+# lightning==2.6.1  # 训练框架；推理加载 MIDI 权重走纯 PyTorch。
+# pytorch-lightning==2.5.5  # 训练框架；推理链不使用。
+# accelerate==1.12.0  # 分布式/训练工具；本地单卡脚本不使用。
+# peft==0.11.1  # LoRA 微调工具；推理模型没有调用。
+# bitsandbytes==0.48.1  # 量化/优化器；此推理链没有调用。
+# diffusers==0.36.0  # 其它扩散模型接口；项目使用自带采样实现。
+# sentencepiece==0.2.1  # 当前 tokenizer 路径未调用 SentencePiece。
+# encodec==0.1.1  # 其它 codec；当前 VAE 不使用。
+# descript-audiotools==0.7.2  # DAC 的传递依赖，仍会被安装；无需单独重复锁定。
+# vocos==0.1.0  # 备用 vocoder；当前使用 Stable Audio VAE。
+# julius==0.2.7  # 音频/训练工具；推理链未调用。
+# lameenc==1.8.1  # MP3 编码；输入输出使用 torchaudio WAV。
+# pyloudnorm==0.1.1  # 响度评测；推理链未调用。
+# pydub==0.25.1  # 音频编辑工具；推理链未调用。
+# sox==1.5.0  # SoX 绑定；推理链未调用。
+# soxr==1.0.0  # 当前音频重采样由 torchaudio 完成。
+# nnaudio==0.3.3  # 频谱工具；当前实现未调用。
+# av==16.0.1  # 多媒体容器工具；当前读写 WAV 用 torchaudio。
+# audioread==3.0.1  # librosa 的可选后端；当前使用 torchaudio 读 WAV。
+# resampy==0.4.3  # librosa 可选重采样后端；当前使用 torchaudio。
+# pystoi==0.4.1  # 语音质量评测；推理链未调用。
+# torch-stoi==0.2.3  # 语音质量评测；推理链未调用。
+# torch-complex==0.4.4  # 训练/信号处理工具；推理链未调用。
+# audiobox-aesthetics==0.0.4  # 音频质量打分；推理链未调用。
+# torchcodec==0.10.0  # TorchAudio 2.6 路径不直接需要；复用 2.11 时音频读写依赖匹配版本。
+# music21==9.9.1  # MIDI/乐理分析；推理链不使用。
+# pretty-midi==0.2.11  # MIDI 文件处理；推理链直接预测 MIDI 特征。
+# midi2audio==0.1.1  # MIDI 渲染；推理链不使用。
+# mido==1.3.3  # MIDI 文件处理；推理链不使用。
+# pylrc==0.1.2  # LRC 文件处理；推理链使用内置对齐实现。
+# zhconv==1.4.3  # 繁简转换；当前 tokenizer 未调用。
+# zhon==2.1.1  # 中文文本处理；当前 tokenizer 未调用。
+# modelscope==1.32.0  # 模型下载；本地权重路径不需要。
+# einx==0.3.0  # 训练/其它模型工具；当前导入链未调用。
+# rotary-embedding-torch==0.8.9  # x-transformers 已提供本项目使用的旋转位置编码。
+# x-clip==0.14.4  # CLIP 模型；推理链不使用。
+# loralib==0.1.2  # LoRA 训练工具；推理链不使用。
+# torchsde==0.2.6  # 当前求解器使用 torchdiffeq。
+# kornia==0.8.2  # 图像/信号增强工具；推理链未调用。
+# clean-fid==0.1.35  # FID 评测；推理链不使用。
+# clip-anytorch==2.6.0  # 图像/音频评测；推理链不使用。
+# fire==0.7.1  # 当前 CLI 使用 argparse。
+# argbind==0.3.9  # 训练脚本配置工具；推理链不使用。
+# prefigure==0.0.10  # 训练可视化配置；推理链不使用。
+# gin-config==0.5.0  # 训练配置工具；推理链不使用。
+# ml-collections==1.1.0  # 训练配置工具；推理链不使用。
+# easydict==1.13  # 当前配置使用 OmegaConf。
+# pyyaml==6.0.3  # Hydra/OmegaConf 已负责本项目配置读取。
+# gradio  # 仅 app_local.py 网页界面需要。
+# wandb==0.22.1  # 实验跟踪；推理链不使用。
+# loguru==0.7.3  # 当前推理脚本使用标准 logging/print。
+# pandas==2.2.3  # 表格/训练数据处理；推理链不使用。
+# scikit-learn==1.7.2  # 训练/评测工具；推理链不使用。
+# scikit-image==0.25.2  # 图像处理；推理链不使用。
+# matplotlib==3.10.8  # 绘图；推理链不使用。
+# pillow==12.1.1  # 图像处理；推理链不使用。
+# ftfy==6.3.1  # CLIP 文本清理；推理链不使用。
+# rapidfuzz==2.13.7  # 评测/文本匹配；推理链不使用。
+# mutagen==1.47.0  # 音频元数据工具；推理链不使用。
+# numba==0.62.1  # librosa 可能使用的加速后端，不作为此处直接依赖锁定。
+# protobuf  # 仅部分训练/服务工具需要。
+# qwen-omni-utils==0.0.8  # GRPO 奖励模型工具；推理链不使用。
+# muq==0.1.0  # 音乐理解/奖励模型工具；推理链不使用。
+# pylance==0.23.2  # 训练/数据工具；推理链不使用。
+# proces==0.1.7  # 训练/奖励处理工具；推理链不使用。
+# groovy==0.1.2  # 训练/奖励模型工具；推理链不使用。
+# randomname==0.2.1  # 实验命名工具；推理链不使用。
+# submitit==1.5.4  # 集群任务调度；本机单卡推理不使用。

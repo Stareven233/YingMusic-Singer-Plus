@@ -4,6 +4,11 @@ Supports multi-GPU multi-process execution with progress bar display.
 Input supports JSONL files or the LyricEditBench dataset.
 
 Usage:
+    # Windows PowerShell: this local test uses the prepared short song and altered lyrics.
+    # 配套 Plus 导出模型已放在 ./checkponits-plus；Windows 编码与 eSpeak 设置见本地备忘。
+    # .venv/Scripts/python.exe inference_mp.py --input_type jsonl --input_path .temp/inference.jsonl --output_dir .temp/inference-output --ckpt_path ./checkponits-plus --num_gpus 1 --seed 42 --verbose
+    # 或在 PowerShell 执行 ./.temp/run-inference.ps1，自动设置本次进程的编码和 eSpeak 路径。
+
     # JSONL input, 4 GPUs
     python batch_infer.py \
         --input_type jsonl \
@@ -28,9 +33,7 @@ import traceback
 from pathlib import Path
 
 import torch
-import torch.multiprocessing as mp
 import torchaudio
-from datasets import Audio, Dataset
 from huggingface_hub import hf_hub_download
 from tqdm import tqdm
 
@@ -52,6 +55,8 @@ def build_dataset_from_local(gtsinger_root: str):
     Args:
         gtsinger_root: Root directory of your local GTSinger dataset.
     """
+    from datasets import Audio, Dataset
+
     # Download the inherited metadata from HuggingFace
     json_path = hf_hub_download(
         repo_id="ASLP-lab/LyricEditBench",
@@ -89,7 +94,7 @@ def load_subset(data: list, subset_id: str) -> list:
     )
 
     with open(subset_path, "r") as f:
-        id_set = set(line.strip() for line in f if line.strip())
+        id_set = {line.strip() for line in f if line.strip()}
 
     return [item for item in data if item["id"] in id_set]
 
@@ -300,6 +305,7 @@ def main():
         # Single GPU: run directly without spawning
         worker(0, 1, items, args.output_dir, args.ckpt_path, args)
     else:
+        import torch.multiprocessing as mp
         mp.set_start_method("spawn", force=True)
         processes = []
         for rank in range(num_gpus):
