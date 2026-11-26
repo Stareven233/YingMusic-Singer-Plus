@@ -5,7 +5,7 @@ Single-sample inference script, replacing the Gradio Web UI.
 
 Usage:
     # melody control
-    python infer.py \
+    python infer_api.py \
         --ref_audio examples/hf_space/melody_control/melody_control_ZH_02_timbre.wav \
         --melody_audio examples/hf_space/melody_control/melody_control_ZH_02_melody.wav \
         --ref_text "就让你|在别人怀里|快乐" \
@@ -13,15 +13,18 @@ Usage:
         --output output/melody_control_zh_missing_you.wav
 
     # sing edit
-    python infer.py \
+    python infer_api.py \
         --ref_audio examples/hf_space/lyric_edit/SingEdit_ZH_02.wav \
         --melody_audio examples/hf_space/lyric_edit/SingEdit_ZH_02.wav \
         --ref_text "歌声是翅膀|唱出了希望|所有的付出只因爱的力量|和你一样" \
         --target_text "火锅是梦想|煮出了欢畅|全部的辛劳全因肉的力量|与汤一样" \
         --output output/lyric_edit_zh_hotpot_dream.wav
 
+    # 权重默认读本地 ./checkpoints，不会联网下载；--ckpt_path 可指向任意本地目录
+    # 人声分离是可选项，只有加 --separate_vocals 才会加载本地分离模型
+
     # Enable vocal separation + accompaniment mixing simultaneously
-    python infer.py \
+    python infer_api.py \
         --ref_audio examples/hf_space/lyric_edit/SingEdit_EN_01.wav \
         --melody_audio examples/hf_space/lyric_edit/SingEdit_EN_01.wav \
         --ref_text "can you tell my heart is speaking|my eyes will give you clues" \
@@ -39,8 +42,6 @@ import tempfile
 import torch
 import torchaudio
 
-from initialization import download_files
-
 
 # ---------------------------------------------------------------------------
 # Model loading (lazy singleton)
@@ -53,25 +54,32 @@ def get_device():
     return "cuda:0" if torch.cuda.is_available() else "cpu"
 
 
-def get_model():
+def get_model(ckpt_path: str):
     global _model
     if _model is None:
-        download_files(task="infer")
+        from runtime_env import require_local_ckpt
         from src.YingMusicSinger.infer.YingMusicSinger import YingMusicSinger
-        _model = YingMusicSinger.from_pretrained("ASLP-lab/YingMusic-Singer")
+
+        _model = YingMusicSinger.from_pretrained(require_local_ckpt(ckpt_path))
         _model = _model.to(get_device())
     _model.eval()
     return _model
 
 
-def get_separator():
+def get_separator(sep_dir: str):
     global _separator
     if _separator is None:
-        download_files(task="infer")
+        config_path = os.path.join(sep_dir, "config_vocals_mel_band_roformer_kj.yaml")
+        checkpoint_path = os.path.join(sep_dir, "MelBandRoformer.ckpt")
+        for path in (config_path, checkpoint_path):
+            if not os.path.isfile(path):
+                raise FileNotFoundError(
+                    f"人声分离权重缺失：{path}；不用人声分离就不会读这些文件"
+                )
         from src.third_party.MusicSourceSeparationTraining.inference_api import Separator
         _separator = Separator(
-            config_path="ckpts/config_vocals_mel_band_roformer_kj.yaml",
-            checkpoint_path="ckpts/MelBandRoformer.ckpt",
+            config_path=config_path,
+            checkpoint_path=checkpoint_path,
         )
     return _separator
 
@@ -79,11 +87,11 @@ def get_separator():
 # ---------------------------------------------------------------------------
 # Vocal separation
 # ---------------------------------------------------------------------------
-def separate_vocals(audio_path: str) -> tuple:
+def separate_vocals(audio_path: str, sep_dir: str) -> tuple:
     """
     Separate vocals and accompaniment, returns (vocals_path, accompaniment_path).
     """
-    separator = get_separator()
+    separator = get_separator(sep_dir)
     wav, sr = torchaudio.load(audio_path)
     vocal_wav, inst_wav, out_sr = separator.separate(wav, sr)
 
@@ -137,14 +145,16 @@ def synthesize(args):
     # Step 1: Vocal separation (optional)
     if args.separate_vocals:
         print("[INFO] Separating vocals from reference audio...")
-        actual_ref_path, _ = separate_vocals(args.ref_audio)
+        actual_ref_path, _ = separate_vocals(args.ref_audio, args.sep_dir)
 
         print("[INFO] Separating vocals from melody audio...")
-        actual_melody_path, melody_accomp_path = separate_vocals(args.melody_audio)
+        actual_melody_path, melody_accomp_path = separate_vocals(
+            args.melody_audio, args.sep_dir
+        )
 
     # Step 2: Model inference
-    print("[INFO] Loading model...")
-    model = get_model()
+    print(f"[INFO] Loading local model: {args.ckpt_path}")
+    model = get_model(args.ckpt_path)
 
     print("[INFO] Running synthesis...")
     audio_tensor, sr = model(
@@ -170,11 +180,17 @@ def synthesize(args):
     else:
         final_path = vocal_out_path
 
+    # 未指定输出路径时沿用旋律文件格式，无法识别扩展名则使用 FLAC。
+    melody_ext = os.path.splitext(args.melody_audio)[1].lower()
+    supported_exts = {".wav", ".flac", ".ogg", ".mp3", ".sph"}
+    output_ext = melody_ext if melody_ext in supported_exts else ".flac"
+    output_path = args.output or os.path.splitext(args.melody_audio)[0] + "_out" + output_ext
+
     # Write to specified output path
     out_wav, out_sr = torchaudio.load(final_path)
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    torchaudio.save(args.output, out_wav, sample_rate=out_sr)
-    print(f"[INFO] Saved to: {args.output}")
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    torchaudio.save(output_path, out_wav, sample_rate=out_sr)
+    print(f"[INFO] Saved to: {output_path}")
 
 
 # ---------------------------------------------------------------------------
@@ -196,8 +212,14 @@ def parse_args():
                         help="Target lyrics, use | to separate phrases")
 
     # Output
-    parser.add_argument("--output", default="output.wav",
-                        help="Output wav path (default: output.wav)")
+    parser.add_argument("--output", default="",
+                        help="Output audio path (default: melody_audio filename with _out suffix and matching format)")
+
+    # Local weights, no downloads
+    parser.add_argument("--ckpt_path", default="./checkpoints",
+                        help="Local model directory (config.json + model.safetensors)")
+    parser.add_argument("--sep_dir", default="./checkpoints/ckpts",
+                        help="Local vocal-separation weights directory (only used with --separate_vocals)")
 
     # Optional flags
     parser.add_argument("--separate_vocals", action="store_true",
@@ -221,5 +243,9 @@ def parse_args():
 
 
 if __name__ == "__main__":
+    from runtime_env import bootstrap
+
+    bootstrap()
     args = parse_args()
     synthesize(args)
+

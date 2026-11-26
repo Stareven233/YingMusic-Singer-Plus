@@ -5,9 +5,8 @@ Input supports JSONL files or the LyricEditBench dataset.
 
 Usage:
     # Windows PowerShell: this local test uses the prepared short song and altered lyrics.
-    # 配套 Plus 导出模型已放在 ./checkponits-plus；Windows 编码与 eSpeak 设置见本地备忘。
-    # .venv/Scripts/python.exe inference_mp.py --input_type jsonl --input_path .temp/inference.jsonl --output_dir .temp/inference-output --ckpt_path ./checkponits-plus --num_gpus 1 --seed 42 --verbose
-    # 或在 PowerShell 执行 ./.temp/run-inference.ps1，自动设置本次进程的编码和 eSpeak 路径。
+    # 配套 Plus 导出模型在 ./checkpoints；编码和 eSpeak 由 runtime_env 自动处理。
+    # uv run inference_mp.py --input_type jsonl --input_path .temp/inference.jsonl --output_dir .temp/inference-output --ckpt_path ./checkpoints --num_gpus 1 --seed 42 --verbose
 
     # JSONL input, 4 GPUs
     python batch_infer.py \
@@ -35,6 +34,8 @@ from pathlib import Path
 import torch
 import torchaudio
 from huggingface_hub import hf_hub_download
+
+from runtime_env import require_local_ckpt
 from tqdm import tqdm
 
 
@@ -278,6 +279,11 @@ def main():
     args = parser.parse_args()
 
     # ---- Validation ----
+    # 权重只从本地读；传仓库名之类的非目录会在这里立刻报错，不会悄悄下载
+    if not args.ckpt_path:
+        parser.error("--ckpt_path 必填：指向本地模型目录")
+    args.ckpt_path = require_local_ckpt(args.ckpt_path)
+
     if args.input_type == "jsonl":
         assert args.input_path is not None, "--input_path is required in jsonl mode"
         assert os.path.isfile(args.input_path), f"File not found: {args.input_path}"
@@ -323,4 +329,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from runtime_env import bootstrap
+
+    bootstrap()
     main()

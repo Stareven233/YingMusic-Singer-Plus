@@ -7,7 +7,7 @@
 - 原环境 146 个包的版本清单复查完全不变；副本最终为 190 个包，即新增 44 个（含传递依赖），PyTorch、Torchaudio、Transformers、Hub 保留原版本。完整快照在 `.temp/venv-requirements.freeze.txt`，增量清单在 `.temp/environment-delta.json`。
 - 保留 Transformers 5.5.4 和 Hugging Face Hub 1.11.0 后可导入模型代码。`py3langid 0.4.0` 缺少项目所调用的旧 API，已改为 0.3.0。`datasets` 不安装：仅 `--input_type lyric_edit_bench_*` 评测模式需要，JSONL 推理完全不依赖（也避免了它连带把 fsspec 从 2026.7.0 降级）。
 - Windows 没有系统 eSpeak。为模型的中英文音素转换，仅在 `.venv` 增加 `espeakng-loader`，没有安装项目内置的 MSST 分离器或 Gradio。
-- 正确的 Plus 模型在 `checkponits-plus/`：顶层 `config.json` 为 209 字节，`model.safetensors` 为 2,910,134,776 字节（约 2.91 GB），配置中的 YAML 与 VAE 路径匹配当前仓库。标准推理只需这两个顶层文件；本次实测证实 CLI 可从中加载并生成。子目录 `ckpts/` 是分离器和单独/训练权重，不是这个单卡 CLI 所需文件。
+- 正确的 Plus 模型在 `checkpoints/`：顶层 `config.json` 为 209 字节，`model.safetensors` 为 2,910,134,776 字节（约 2.91 GB），配置中的 YAML 与 VAE 路径匹配当前仓库。标准推理只需这两个顶层文件；本次实测证实 CLI 可从中加载并生成。子目录 `ckpts/` 是分离器和单独/训练权重，不是这个单卡 CLI 所需文件。
 - 旧 `checkpoints/yingsinger.dev.pt` 不是当前 Plus 模型：1,000 个张量中仅 315 个键名/形状匹配，输出层通道为 100 而项目要求 64。旧 VAE 配置为 48 kHz/1920 下采样，不符合项目配置的 44.1 kHz/2048。旧目录不应覆盖或混入 Plus 包。
 - 结论：Python 3.12、现有 PyTorch/CUDA 环境可复用，不必重建环境；RTX 3060 12 GB 已成功完成 79.81 秒单卡生成。本次 CPU 权重加载时物理内存余量最低约 130 MB，加载会产生明显内存压力。
 
@@ -50,23 +50,23 @@ uv run --python .venv\Scripts\python.exe python -c "import torch; print(torch.__
 
 当前 `.venv` 的主要版本：PyTorch/Torchaudio 2.11.0+cu130、Transformers 5.5.4、Hugging Face Hub 1.11.0、hydra-core 1.3.8、ema-pytorch 0.8.3、onnxruntime 1.23.2、phonemizer 3.6.0、py3langid 0.3.0、espeakng-loader 0.2.4、vector-quantize-pytorch 1.23.2。`uv pip check` 显示 190 个包无依赖冲突。该副本是在完整复制原 3.64 GB 环境后补包形成，不是精简环境。
 
-项目文本前端在 Windows 上需要 UTF-8 默认编码和 eSpeak DLL/data。只对当前 PowerShell 进程设置：
+项目文本前端在 Windows 上需要 UTF-8 默认编码和 eSpeak DLL/data，现在由 `runtime_env.bootstrap()` 自动处理，不用再手动设环境变量：
 
-```powershell
-$env:PYTHONUTF8 = '1'
-$env:PHONEMIZER_ESPEAK_LIBRARY = (Resolve-Path '.venv\Lib\site-packages\espeakng_loader\espeak-ng.dll').Path
-$env:PHONEMIZER_ESPEAK_DATA_PATH = (Resolve-Path '.venv\Lib\site-packages\espeakng_loader\espeak-ng-data').Path
-```
+- **espeak-ng 是什么**：开源语音合成器，这里只用它的「文本 → 音素」能力，把汉字/英文转成模型训练用的 IPA 音素。`src/.../g2p/utils/g2p.py` 在导入时就创建 zh/en/ja/ko/fr/de 六个 `EspeakBackend`，所以只唱中英文也必须有它。
+- **DLL 从哪来**：`.venv` 里的 pip 包 `espeakng-loader` 自带 `espeak-ng.dll` 和 `espeak-ng-data`，脚本启动时把 `PHONEMIZER_ESPEAK_LIBRARY` / `PHONEMIZER_ESPEAK_DATA_PATH` 指过去。
+- **UTF-8 为什么必须**：Windows 默认 GBK 读文件，含 IPA 的音素表会报 `UnicodeDecodeError: 'gbk' codec`；脚本检测到没有 UTF-8 模式时会自动用 `-X utf8` 重启自己。
 
 单卡命令：
 
 ```powershell
-uv run --python .venv\Scripts\python.exe inference_mp.py --input_type jsonl --input_path .temp\inference.jsonl --output_dir .temp\inference-output --ckpt_path .\checkponits-plus --num_gpus 1 --verbose
+uv run inference_mp.py --input_type jsonl --input_path .temp\inference.jsonl --output_dir .temp\inference-output --ckpt_path ./checkpoints --num_gpus 1 --verbose
 ```
 
 也可直接执行 `./.temp/run-inference.ps1`，它会设置 UTF-8/eSpeak 和离线模式并固定随机种子 42。已有同名输出会被脚本跳过；需要重新生成时手工给命令增加 `--overwrite`。本次未安装 Flash Attention，使用原有 PyTorch 注意力实现即可。
 
-`checkponits-plus/` 是当前本地目录名（按此拼写运行）。本次推理只读取该目录顶层两件文件，没有用旧 `checkpoints/` 或 `ckpts/` 中的文件。旧权重对本次 CLI 已不需要；若不再需要旧版本或训练/分离用途，可将旧 `checkpoints/` 内容移入回收站或 `.temp/`，不必混入 Plus 目录。`checkponits-plus/ckpts/` 中的 `config_vocals_mel_band_roformer_kj.yaml` 与 `MelBandRoformer.ckpt` 仅在使用项目内置 Gradio 人声分离时有用；`YingMusicSinger_model.pt` 是训练权重，不是本次 CLI 所需文件。
+`checkpoints/` 是当前本地目录名。本次推理只读取该目录顶层两个文件，没有用 `ckpts/` 里的文件。`checkpoints/ckpts/` 中的 `config_vocals_mel_band_roformer_kj.yaml` 与 `MelBandRoformer.ckpt` 仅在人声分离（`--separate_vocals`，不勾选就不会加载）时有用；`YingMusicSinger_model.pt` 是训练权重，不是推理所需文件。
+
+两个入口脚本都只接受本地权重目录：缺 `config.json` 或 `model.safetensors` 会直接报错，不会回落到联网下载。
 
 ## 本次验证
 
