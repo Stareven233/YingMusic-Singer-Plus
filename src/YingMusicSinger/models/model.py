@@ -281,6 +281,30 @@ class Singer(nn.Module):
 
         max_duration = duration.amax()
 
+        # 采样长度有 4096 帧上限，所有条件序列必须先对齐到实际长度。
+        # 长音频会被截断，短序列在尾部补零，避免条件长度与采样长度不一致。
+        if cond_seq_len > max_duration:
+            cond = cond[:, :max_duration]
+            cond_seq_len = max_duration
+            lens = lens.clamp(max=max_duration)
+
+        text = text[:, :max_duration]
+        if text.shape[1] < max_duration:
+            text = F.pad(text, (0, max_duration - text.shape[1]), value=0)
+
+        if midi.shape[1] > max_duration:
+            midi = midi[:, :max_duration]
+        elif midi.shape[1] < max_duration:
+            midi = F.pad(midi, (0, 0, 0, max_duration - midi.shape[1]), value=0.0)
+
+        cond_mask = cond_mask[:, :max_duration]
+        if cond_mask.shape[1] < max_duration:
+            cond_mask = F.pad(
+                cond_mask, (0, max_duration - cond_mask.shape[1]), value=False
+            )
+
+        assert max_duration == midi.shape[1]
+
         # Duplicate test: interpolate between noise and conditioning
         if duplicate_test:
             test_cond = F.pad(
@@ -293,13 +317,8 @@ class Singer(nn.Module):
         if no_ref_audio:
             cond = torch.zeros_like(cond)
 
-        cond_mask = F.pad(
-            cond_mask, (0, max_duration - cond_mask.shape[-1]), value=False
-        )
         cond_mask = cond_mask.unsqueeze(-1)
         step_cond = torch.where(cond_mask, cond, torch.zeros_like(cond))
-
-        assert max_duration == midi.shape[1]
 
         # Zero out melody in prompt region; optionally disable melody control entirely
         if enable_melody_control:
