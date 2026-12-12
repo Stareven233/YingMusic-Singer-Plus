@@ -77,6 +77,8 @@ class StableAudioInfer(nn.Module):
         self.sample_size = self.model_config["sample_size"]
         self.io_channels = self.model.io_channels
         self.sample_size = 24576
+        self.chunk_size = 128
+        self.chunk_overlap = 32
 
     @property
     def device(self):
@@ -110,11 +112,16 @@ class StableAudioInfer(nn.Module):
         input_audio = self.normalize_audio(input_audio, -6)
 
         with torch.no_grad():
-            # Use chunked encoding for long audio to save memory
-            if input_audio.shape[-1] > (128 + 10) * self.model.sample_rate:
-                latent = self.model.encode_audio(input_audio, chunked=True)
-            else:
-                latent = self.model.encode_audio(input_audio, chunked=False)
+            # 超过一个 chunk 就切片编码，避免整段波形同时进入编码器。
+            chunked = input_audio.shape[-1] > (
+                self.chunk_size * self.model.downsampling_ratio
+            )
+            latent = self.model.encode_audio(
+                input_audio,
+                chunked=chunked,
+                overlap=self.chunk_overlap,
+                chunk_size=self.chunk_size,
+            )
 
         return latent
 
@@ -128,11 +135,13 @@ class StableAudioInfer(nn.Module):
             Decoded audio tensor.
         """
         with torch.no_grad():
-            # Use chunked decoding for long latents to save memory
-            if latent.shape[-1] > 128 + 10:
-                output = self.model.decode_audio(latent, chunked=True)
-            else:
-                output = self.model.decode_audio(latent, chunked=False)
+            chunked = latent.shape[-1] > self.chunk_size
+            output = self.model.decode_audio(
+                latent,
+                chunked=chunked,
+                overlap=self.chunk_overlap,
+                chunk_size=self.chunk_size,
+            )
         return output
 
     def forward(self, func_type, x, sr=None):

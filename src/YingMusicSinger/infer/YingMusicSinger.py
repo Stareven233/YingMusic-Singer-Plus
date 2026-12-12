@@ -58,6 +58,8 @@ class YingMusicSinger(nn.Module, PyTorchModelHubMixin):
             model_config_path=vae_config_path,
             model_ckpt_path=vae_ckpt_path,
         )
+        self.max_duration = 4096
+        self.vae_downsampling_ratio = self.vae.model.downsampling_ratio
 
         self._need_midi = self.melody_input_source in {
             "some_pretrain",
@@ -105,20 +107,46 @@ class YingMusicSinger(nn.Module, PyTorchModelHubMixin):
         ref_audio, ref_audio_sr = torchaudio.load(ref_audio_path)
         silence = torch.zeros(ref_audio.shape[0], int(ref_audio_sr * sil_len_to_end))
         ref_wav = torch.cat([ref_audio, silence], dim=1)
+        melody_audio, melody_sr = torchaudio.load(melody_audio_path)
+        max_duration_seconds = (
+            self.max_duration
+            * self.vae_downsampling_ratio
+            / self.vae.sample_rate
+        )
+
+        # 先按模型的总时长上限裁剪原始波形，避免把最终必然丢弃的尾部送进 VAE。
+        total_input_seconds = ref_wav.shape[1] / ref_audio_sr + (
+            melody_audio.shape[1] / melody_sr + self.rear_silent_time
+        )
+        if total_input_seconds > max_duration_seconds:
+            reserved_seconds = max_duration_seconds - self.rear_silent_time
+            max_ref_samples = max(0, int(reserved_seconds * ref_audio_sr))
+            ref_wav = ref_wav[:, :max_ref_samples]
+
+            remaining_seconds = max(
+                0.0, reserved_seconds - ref_wav.shape[1] / ref_audio_sr
+            )
+            max_melody_samples = max(0, int(remaining_seconds * melody_sr))
+            melody_audio = melody_audio[:, :max_melody_samples]
+
         ref_latent = self.vae.encode_audio(ref_wav, in_sr=ref_audio_sr).transpose(
             1, 2
         )  # [B, T, D]
 
-
-        melody_audio, melody_sr = torchaudio.load(melody_audio_path)
-        silence = torch.zeros(melody_audio.shape[0], int(melody_sr * self.rear_silent_time))
+        silence = torch.zeros(
+            melody_audio.shape[0], int(melody_sr * self.rear_silent_time)
+        )
         melody_wav = torch.cat([melody_audio, silence], dim=1)
         melody_latent = self.vae.encode_audio(melody_wav, in_sr=melody_sr).transpose(
             1, 2
         )  # [B, T, D]
 
-        midi_in = torch.cat([ref_latent, melody_latent], dim=1)
-        if self.is_tts_pretrain:
+        if self.melody_input_source == "student_model":
+            midi_in = torch.cat([ref_latent, melody_latent], dim=1)
+        else:
+            # 当前配置由 midi_teacher 提供旋律，避免额外复制整段 VAE latent。
+            midi_in = None
+        if self.is_tts_pretrain and midi_in is not None:
             midi_in = torch.zeros_like(midi_in)
 
         ref_latent_len = ref_latent.shape[1]
@@ -160,6 +188,9 @@ class YingMusicSinger(nn.Module, PyTorchModelHubMixin):
         if self._need_midi:
             with torch.no_grad():
                 midi_p, bound_p = self.midi_teacher(melody_mel_spec.transpose(1, 2))
+            del ref_mel, melody_mel, melody_mel_spec
+
+        del ref_audio, melody_audio, ref_wav, melody_wav, melody_latent
 
         return (
             ref_latent,
@@ -211,22 +242,43 @@ class YingMusicSinger(nn.Module, PyTorchModelHubMixin):
         )
 
         assert midi_p is not None and bound_p is not None
-        with torch.inference_mode():
-            generated_latent, _ = self.model.sample(
-                cond=ref_latent,
-                midi_in=midi_in,
-                text=text_tokens,
-                duration=total_len,
-                steps=nfe_step,
-                cfg_strength=cfg_strength,
-                sway_sampling_coef=None,
-                use_epss=False,
-                seed=seed,
-                midi_p=midi_p,
-                t_shift=t_shift,
-                bound_p=bound_p,
-                guidance_scale=cfg_strength,
-            )
+        vae_device = self.vae.device
+        midi_teacher_device = None
+        if self.midi_teacher is not None:
+            midi_teacher_device = next(self.midi_teacher.parameters()).device
+        offload_to_cpu = vae_device.type == "cuda"
+        if offload_to_cpu:
+            # 采样阶段不使用 VAE 和 MIDI teacher，把它们临时移到 CPU 腾出显存。
+            self.vae.to("cpu")
+            if self.midi_teacher is not None:
+                self.midi_teacher.to("cpu")
+            torch.cuda.empty_cache()
+
+        try:
+            with torch.inference_mode():
+                generated_latent, _ = self.model.sample(
+                    cond=ref_latent,
+                    midi_in=midi_in,
+                    text=text_tokens,
+                    duration=total_len,
+                    steps=nfe_step,
+                    cfg_strength=cfg_strength,
+                    sway_sampling_coef=None,
+                    use_epss=False,
+                    seed=seed,
+                    midi_p=midi_p,
+                    t_shift=t_shift,
+                    bound_p=bound_p,
+                    guidance_scale=cfg_strength,
+                    max_duration=self.max_duration,
+                )
+        finally:
+            if offload_to_cpu:
+                self.vae.to(vae_device)
+                if self.midi_teacher is not None:
+                    self.midi_teacher.to(midi_teacher_device)
+                torch.cuda.empty_cache()
+
         generated_latent = generated_latent.to(torch.float32)
         generated_latent = generated_latent[:, ref_latent_len: -int(self.vae_frame_rate*self.rear_silent_time), :]
         generated_latent = generated_latent.permute(0, 2, 1)  # [B, D, T]

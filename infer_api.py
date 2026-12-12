@@ -35,12 +35,20 @@ Usage:
 """
 
 import argparse
+import math
 import os
 import random
 import tempfile
 
+import soundfile as sf
 import torch
 import torchaudio
+
+
+MAX_DURATION_FRAMES = 4096
+VAE_DOWNSAMPLING_RATIO = 2048
+VAE_SAMPLE_RATE = 44100
+REAR_SILENT_TIME = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -52,6 +60,53 @@ _separator = None
 
 def get_device():
     return "cuda:0" if torch.cuda.is_available() else "cpu"
+
+
+def _audio_duration_seconds(audio_path: str) -> float:
+    """只读取音频头信息，避免为超长确认提前把整段音频载入内存。"""
+    try:
+        info = sf.info(audio_path)
+        return info.frames / info.samplerate
+    except Exception:
+        # 某些音频格式不被 libsndfile 支持时，退回 torchaudio 读取时长。
+        audio, sample_rate = torchaudio.load(audio_path)
+        return audio.shape[-1] / sample_rate
+
+
+def confirm_long_input(ref_audio_path: str, melody_audio_path: str, sil_len_to_end: float):
+    """在加载大模型前确认超出 4096 latent 帧的输入。"""
+    ref_seconds = _audio_duration_seconds(ref_audio_path) + sil_len_to_end
+    melody_seconds = _audio_duration_seconds(melody_audio_path) + REAR_SILENT_TIME
+    total_seconds = ref_seconds + melody_seconds
+    max_seconds = MAX_DURATION_FRAMES * VAE_DOWNSAMPLING_RATIO / VAE_SAMPLE_RATE
+    estimated_frames = math.ceil(
+        total_seconds * VAE_SAMPLE_RATE / VAE_DOWNSAMPLING_RATIO
+    )
+
+    if estimated_frames <= MAX_DURATION_FRAMES:
+        return
+
+    retained_melody_seconds = max(0.0, max_seconds - ref_seconds)
+    dropped_melody_seconds = max(0.0, melody_seconds - retained_melody_seconds)
+    print()
+    print("!" * 72)
+    print("[WARNING] 输入总长度超过模型的 4096 latent 帧上限（约 190.24 秒）。")
+    print(f"[WARNING] 预计输入长度：{total_seconds:.2f} 秒，约 {estimated_frames} 帧。")
+    if ref_seconds >= max_seconds:
+        print(
+            "[WARNING] 参考音频（含静音）已经达到上限，"
+            "参考音频尾部会被截断，旋律音频不会进入本次推理。"
+        )
+    else:
+        print(
+            "[WARNING] 模型按参考音频在前、旋律音频在后的顺序处理，"
+            f"超出部分会从旋律音频末尾截断，约 {dropped_melody_seconds:.2f} 秒。"
+        )
+    print("!" * 72)
+    try:
+        input("[INPUT] 确认继续请输入回车，输入 Ctrl+C 可取消：")
+    except EOFError as exc:
+        raise RuntimeError("当前终端不支持交互确认，已停止超长输入推理。") from exc
 
 
 def get_model(ckpt_path: str):
@@ -135,6 +190,13 @@ def mix_vocal_and_accompaniment(vocal_path: str, accomp_path: str, vocal_gain: f
 # Main inference pipeline
 # ---------------------------------------------------------------------------
 def synthesize(args):
+    # 在可选的人声分离和大模型加载之前确认，避免用户等待后才发现输入会被截断。
+    confirm_long_input(
+        ref_audio_path=args.ref_audio,
+        melody_audio_path=args.melody_audio,
+        sil_len_to_end=args.sil_len_to_end,
+    )
+
     actual_seed = args.seed if args.seed >= 0 else random.randint(0, 2**31 - 1)
     print(f"[INFO] Using seed: {actual_seed}")
 

@@ -617,16 +617,12 @@ class AudioAutoencoder(nn.Module):
             chunk_size *= samples_per_latent  # converting metric in latents to samples
             overlap *= samples_per_latent  # converting metric in latents to samples
             hop_size = chunk_size - overlap
-            chunks = []
-            for i in range(0, total_size - chunk_size + 1, hop_size):
-                chunk = audio[:, :, i : i + chunk_size]
-                chunks.append(chunk)
-            if i + chunk_size != total_size:
-                # Final chunk
-                chunk = audio[:, :, -chunk_size:]
-                chunks.append(chunk)
-            chunks = torch.stack(chunks)
-            num_chunks = chunks.shape[0]
+            chunk_starts = list(
+                range(0, max(1, total_size - chunk_size + 1), hop_size)
+            )
+            last_start = max(0, total_size - chunk_size)
+            if chunk_starts[-1] != last_start:
+                chunk_starts.append(last_start)
             # Note: y_size might be a different value from the latent length used in diffusion training
             # because we can encode audio of varying lengths
             # However, the audio should've been padded to a multiple of samples_per_latent by now.
@@ -635,17 +631,17 @@ class AudioAutoencoder(nn.Module):
             y_final = torch.zeros((batch_size, self.latent_dim, y_size)).to(
                 audio.device
             )
-            for i in range(num_chunks):
-                x_chunk = chunks[i, :]
+            for i, chunk_start in enumerate(chunk_starts):
+                x_chunk = audio[:, :, chunk_start : chunk_start + chunk_size]
                 # encode the chunk
                 y_chunk = self.encode(x_chunk)
                 # figure out where to put the audio along the time domain
-                if i == num_chunks - 1:
+                if i == len(chunk_starts) - 1:
                     # final chunk always goes at the end
                     t_end = y_size
                     t_start = t_end - y_chunk.shape[2]
                 else:
-                    t_start = i * hop_size // samples_per_latent
+                    t_start = chunk_start // samples_per_latent
                     t_end = t_start + chunk_size // samples_per_latent
                 #  remove the edges of the overlaps
                 ol = overlap // samples_per_latent // 2
@@ -655,12 +651,13 @@ class AudioAutoencoder(nn.Module):
                     # no overlap for the start of the first chunk
                     t_start += ol
                     chunk_start += ol
-                if i < num_chunks - 1:
+                if i < len(chunk_starts) - 1:
                     # no overlap for the end of the last chunk
                     t_end -= ol
                     chunk_end -= ol
                 # paste the chunked audio into our y_final output audio
                 y_final[:, :, t_start:t_end] = y_chunk[:, :, chunk_start:chunk_end]
+                del x_chunk, y_chunk
             return y_final
 
     def decode_audio(
@@ -685,23 +682,18 @@ class AudioAutoencoder(nn.Module):
             hop_size = chunk_size - overlap
             total_size = latents.shape[2]
             batch_size = latents.shape[0]
-            chunks = []
             if total_size < chunk_size:
                 # pad the latents to be at least chunk_size
                 # 如果在这里pad之后，那么之后的生成歌曲就变噪音了
                 pad_size = chunk_size - total_size + 1
                 latents = F.pad(latents, (0, pad_size), mode="replicate")
                 total_size = latents.shape[2]
-            # import pdb; pdb.set_trace()
-            for i in range(0, total_size - chunk_size + 1, hop_size):
-                chunk = latents[:, :, i : i + chunk_size]
-                chunks.append(chunk)
-            if i + chunk_size != total_size:
-                # Final chunk
-                chunk = latents[:, :, -chunk_size:]
-                chunks.append(chunk)
-            chunks = torch.stack(chunks)
-            num_chunks = chunks.shape[0]
+            chunk_starts = list(
+                range(0, max(1, total_size - chunk_size + 1), hop_size)
+            )
+            last_start = max(0, total_size - chunk_size)
+            if chunk_starts[-1] != last_start:
+                chunk_starts.append(last_start)
             # samples_per_latent is just the downsampling ratio
             samples_per_latent = self.downsampling_ratio
             # Create an empty waveform, we will populate it with chunks as decode them
@@ -709,17 +701,17 @@ class AudioAutoencoder(nn.Module):
             y_final = torch.zeros((batch_size, self.out_channels, y_size)).to(
                 latents.device
             )
-            for i in range(num_chunks):
-                x_chunk = chunks[i, :]
+            for i, chunk_start in enumerate(chunk_starts):
+                x_chunk = latents[:, :, chunk_start : chunk_start + chunk_size]
                 # decode the chunk
                 y_chunk = self.decode(x_chunk)
                 # figure out where to put the audio along the time domain
-                if i == num_chunks - 1:
+                if i == len(chunk_starts) - 1:
                     # final chunk always goes at the end
                     t_end = y_size
                     t_start = t_end - y_chunk.shape[2]
                 else:
-                    t_start = i * hop_size * samples_per_latent
+                    t_start = chunk_start * samples_per_latent
                     t_end = t_start + chunk_size * samples_per_latent
                 #  remove the edges of the overlaps
                 ol = (overlap // 2) * samples_per_latent
@@ -729,12 +721,13 @@ class AudioAutoencoder(nn.Module):
                     # no overlap for the start of the first chunk
                     t_start += ol
                     chunk_start += ol
-                if i < num_chunks - 1:
+                if i < len(chunk_starts) - 1:
                     # no overlap for the end of the last chunk
                     t_end -= ol
                     chunk_end -= ol
                 # paste the chunked audio into our y_final output audio
                 y_final[:, :, t_start:t_end] = y_chunk[:, :, chunk_start:chunk_end]
+                del x_chunk, y_chunk
             return y_final
 
 
