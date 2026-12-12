@@ -365,6 +365,7 @@ canvas {
 
 .segment textarea {
     margin-top: 8px;
+    min-height: 2em;
     width: 100%;
     resize: vertical;
     height: 26px;
@@ -375,7 +376,8 @@ canvas {
 }
 
 .segment textarea:focus,
-.ref input:focus {
+.ref input:focus,
+.ref textarea:focus {
     border-color: #96ae77
 }
 
@@ -422,7 +424,8 @@ canvas {
     gap: 8px
 }
 
-.ref input {
+.ref input,
+.ref textarea {
     display: block;
     width: 100%;
     border: 1px solid #e8ece6;
@@ -430,7 +433,18 @@ canvas {
     padding: 8px;
     font-size: 11px;
     outline: none;
-    margin-top: 8px
+    margin-top: 8px;
+}
+
+.ref textarea {
+    min-height: 2em;
+    width: 100%;
+    resize: vertical;
+    height: 28px;
+    font-size: 14px;
+    border: 1px solid #e8ece6;
+    border-radius: 8px;
+    outline: none;
 }
 
 .ref select {

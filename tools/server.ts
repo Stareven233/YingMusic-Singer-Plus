@@ -123,11 +123,11 @@ app.post("/api/stitch", async (context) => {
     }
 
     const duration = Math.max(...timeline.map((item) => item.song_duration), ...timeline.map((item) => item.end));
-    const output = path.join(sessionsDir, `${randomUUID()}_stitched.wav`);
+    const output = path.join(sessionsDir, `${randomUUID()}_stitched.flac`);
     try {
       await runFfmpeg(stitchArguments(inputs, chunks, duration, output));
       const audio = await readFile(output);
-      return new Response(audio, { headers: { "Content-Type": "audio/wav" } });
+      return new Response(audio, { headers: { "Content-Type": "audio/flac" } });
     } finally {
       await Promise.all([...inputs, output].map((file) => rm(file, { force: true })));
     }
@@ -205,7 +205,7 @@ function stitchArguments(
   });
   const labels = chunks.map((chunk) => `[a${chunk.input}]`).join("");
   filters.push(`${labels}amix=inputs=${chunks.length}:duration=longest:normalize=0,atrim=duration=${duration.toFixed(6)}[out]`);
-  return [...args, "-filter_complex", filters.join(";"), "-map", "[out]", "-c:a", "pcm_s16le", output];
+  return [...args, "-filter_complex", filters.join(";"), "-map", "[out]", "-c:a", "flac", output];
 }
 
 function runFfmpeg(args: string[]): Promise<void> {
