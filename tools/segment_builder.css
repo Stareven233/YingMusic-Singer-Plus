@@ -77,7 +77,7 @@ button {
 button {
     border: 0;
     border-radius: 10px;
-    padding: 10px 15px;
+    padding: 7px 9px;
     background: #00a075;
     color: white;
     font-size: 13px;
@@ -104,7 +104,6 @@ button.secondary:hover {
 button.ghost {
     background: transparent;
     color: #758079;
-    padding: 7px 9px
 }
 
 button.danger {
@@ -248,7 +247,37 @@ canvas {
 }
 
 .references-card {
-    margin: 0 0 20px
+    margin: 0 0 20px;
+}
+
+.references-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px
+}
+
+.references-head h2 {
+    font-size: 14px;
+    margin: 0;
+    font-weight: 700
+}
+
+.references-toggle {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    font-size: 16px
+}
+
+.references-toggle:hover {
+    color: #3d4943
+}
+
+.references-card #referencesContent[hidden] {
+    display: none
 }
 
 .timebar {
@@ -330,18 +359,18 @@ canvas {
 .seg-tools {
     display: flex;
     align-items: flex-start;
-    gap: 6px
+    gap: 6px;
+    flex-direction: column;
 }
 
 .segment textarea {
-    margin-top: 10px;
+    margin-top: 8px;
     width: 100%;
     resize: vertical;
-    min-height: 54px;
+    min-height: 24px;
     border: 1px solid #e8ece6;
     border-radius: 8px;
-    padding: 9px;
-    font-size: 12px;
+    font-size: 14px;
     outline: none
 }
 
@@ -350,13 +379,18 @@ canvas {
     border-color: #96ae77
 }
 
+.segment select {
+    border: none;
+    font-size: 12px;
+}
+
 .fields {
     display: grid;
     gap: 15px
 }
 
 .side-card {
-    padding: 19px
+    padding: 10px
 }
 
 .side-card h2 {
@@ -418,16 +452,17 @@ canvas {
 }
 
 .notice {
-    font-size: 11px;
+    font-size: 14px;
     color: #77817a;
     line-height: 1.65;
     background: #f7f9f5;
     border-radius: 10px;
-    padding: 12px
+    padding: 4px
 }
 
 .status {
-    margin-top: 13px;
+    margin-top: 4px;
+    margin-bottom: 4px;
     min-height: 18px;
     font-size: 12px;
     color: #4c6d42
