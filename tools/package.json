@@ -1,11 +1,12 @@
 {
   "name": "yingmusic-segment-builder",
   "private": true,
-  "type": "module",
   "scripts": {
     "start": "bun run server.ts"
   },
+  "type": "module",
   "dependencies": {
-    "hono": "^4.11.0"
+    "@hono/bun": "^1.0.1",
+    "hono": "^5.0.1"
   }
 }

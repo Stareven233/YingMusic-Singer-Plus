@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { serveStatic } from "hono/bun";
+import { serveStatic } from "@hono/bun";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +29,35 @@ app.get("/api/audio/:sessionId", async (context) => {
   const target = sessionPath(sessionId, extension);
   try {
     const audio = await readFile(target);
-    return new Response(audio, { headers: { "Content-Type": audioMimeType(extension) } });
+    const rangeHeader = context.req.header("range");
+    const headers = new Headers({
+      "Accept-Ranges": "bytes",
+      "Content-Type": audioMimeType(extension),
+    });
+    if (!rangeHeader) {
+      headers.set("Content-Length", String(audio.length));
+      return new Response(audio, { headers });
+    }
+
+    const range = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (!range || audio.length === 0) {
+      headers.set("Content-Range", `bytes */${audio.length}`);
+      return new Response(null, { status: 416, headers });
+    }
+
+    const suffixLength = range[1] ? null : Number(range[2]);
+    const start = suffixLength === null ? Number(range[1]) : Math.max(0, audio.length - suffixLength);
+    const requestedEnd = range[2] && suffixLength === null ? Number(range[2]) : audio.length - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start >= audio.length || requestedEnd < start) {
+      headers.set("Content-Range", `bytes */${audio.length}`);
+      return new Response(null, { status: 416, headers });
+    }
+
+    const end = Math.min(requestedEnd, audio.length - 1);
+    const chunk = audio.subarray(start, end + 1);
+    headers.set("Content-Length", String(chunk.length));
+    headers.set("Content-Range", `bytes ${start}-${end}/${audio.length}`);
+    return new Response(chunk, { status: 206, headers });
   } catch {
     return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
   }
