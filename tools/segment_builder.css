@@ -140,7 +140,7 @@ button:disabled {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 17px
+    margin-bottom: 8px
 }
 
 .section-head h2 {
@@ -254,13 +254,13 @@ canvas {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 6px
 }
 
 .references-head h2 {
     font-size: 14px;
     margin: 0;
-    font-weight: 700
+    font-weight: 700;
+    margin-bottom: 0;
 }
 
 .references-toggle {
@@ -367,7 +367,7 @@ canvas {
     margin-top: 8px;
     width: 100%;
     resize: vertical;
-    min-height: 24px;
+    height: 26px;
     border: 1px solid #e8ece6;
     border-radius: 8px;
     font-size: 14px;
@@ -461,10 +461,11 @@ canvas {
 }
 
 .status {
-    margin-top: 4px;
-    margin-bottom: 4px;
+    margin-top: 6px;
+    margin-bottom: 6px;
     min-height: 18px;
-    font-size: 12px;
+    font-size: 14px;
+    font-weight: 700;
     color: #4c6d42
 }
 

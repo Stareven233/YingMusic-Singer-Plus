@@ -1,38 +1,80 @@
 <!doctype html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YingMusic · 歌曲分段</title>
   <link rel="stylesheet" href="/segment_builder.css">
 </head>
+
 <body>
-<audio id="preview" hidden></audio>
-<div class="shell">
-  <header class="top">
-    <div class="brand"><div class="mark">♫</div><div><h1>YingMusic · 歌曲分段</h1><p>准备 JSONL · 精确分段 · 时间轴拼接</p></div></div>
-    <div class="top-actions"><button class="secondary" id="importBtn">导入 JSONL 并拼接</button><button id="exportBtn" disabled>导出分段与 JSONL</button></div>
-  </header>
-  <div class="layout">
-    <main class="card main-card">
-      <div class="section-head"><h2>歌曲与时间轴</h2><span class="hint">拖拽选择片段，点击定位，滚轮缩放，右键拖动</span></div>
-      <label class="drop" id="drop"><span><strong>拖入一首歌</strong><small>或点击选择音频文件</small></span><input id="file" type="file" accept="audio/*,.flac,.wav,.mp3,.m4a,.ogg,.opus,.aiff"></label>
-      <div class="song" id="song"><div class="icon">♫</div><div><div class="song-name" id="songName"></div><div class="song-meta" id="songMeta"></div></div></div>
-      <div class="wave-wrap" id="waveWrap"><canvas id="wave"></canvas><div class="timebar"><span id="timeStart">00:00</span><span id="durationLabel">00:00</span></div></div>
-      <div class="transport" id="transport" hidden><button class="play" id="playBtn">▶</button><span class="now" id="now">00:00.00</span><button class="secondary" id="markStart">标记起点</button><button class="secondary" id="markEnd">标记终点并添加</button><span class="spacer"></span><button class="secondary zoom-button" id="zoomOut" aria-label="缩小波形">−</button><span class="zoom-level" id="zoomLevel">1×</span><button class="secondary zoom-button" id="zoomIn" aria-label="放大波形">＋</button><button class="secondary" id="zoomReset">重置视图</button></div>
-      
-      <div class="status" id="status"></div>
-      
-      <section class="card side-card references-card"><div class="references-head"><h2>参考片段</h2><button class="ghost references-toggle" id="toggleReferences" type="button" aria-expanded="false" aria-controls="referencesContent" aria-label="展开参考片段">⌄</button></div><div id="referencesContent" hidden><p>路径填写本机可访问的音频文件，歌词填写该参考音频实际唱词。多个目标片段可以共用一条参考。</p><div class="ref-list" id="references"></div><button class="addref" id="addRef">＋ 添加参考音频</button></div></section>
-      <div class="section-head"><h2>保留片段</h2><span class="hint" id="segmentCount">0 段</span></div>
-      <div class="seglist" id="segments"><div class="empty">载入音频后，在波形上拖拽添加分段</div></div>
-    </main>
-    <aside class="fields">
-      <section class="card side-card"><div class="notice">导出目录会包含原格式音频切片、可直接用于批量推理的 JSONL，以及单独保存起止时间的 JSONL。推理时将输出目录设为该目录，生成的 <code>id.wav</code> 可直接导入拼接</div></section>
-    </aside>
+  <audio id="preview" hidden></audio>
+  <div class="shell">
+    <header class="top">
+      <div class="brand">
+        <div class="mark">♫</div>
+        <div>
+          <h1>YingMusic · 歌曲分段</h1>
+          <p>准备 JSONL · 精确分段 · 时间轴拼接</p>
+        </div>
+      </div>
+      <div class="top-actions"><button class="secondary" id="draftBtn">暂存进度</button><button class="secondary"
+          id="importBtn">导入 JSONL 并拼接</button><button id="exportBtn" disabled>导出分段与 JSONL</button></div>
+    </header>
+    <div class="layout">
+      <main class="card main-card">
+        <div class="section-head">
+          <h2>歌曲与时间轴</h2>
+          <span class="status" id="status"></span>
+          <span class="hint">拖拽选择片段，点击定位，滚轮缩放，右键拖动</span>
+        </div>
+        <label class="drop" id="drop"><span><strong>拖入一首歌</strong><small>或点击选择音频文件</small></span><input id="file"
+            type="file" accept="audio/*,.flac,.wav,.mp3,.m4a,.ogg,.opus,.aiff"></label>
+        <div class="song" id="song">
+          <div class="icon">♫</div>
+          <div>
+            <div class="song-name" id="songName"></div>
+            <div class="song-meta" id="songMeta"></div>
+          </div>
+        </div>
+        <div class="wave-wrap" id="waveWrap"><canvas id="wave"></canvas>
+          <div class="timebar"><span id="timeStart">00:00</span><span id="durationLabel">00:00</span></div>
+        </div>
+        <div class="transport" id="transport" hidden><button class="play" id="playBtn">▶</button><span class="now"
+            id="now">00:00.00</span><button class="secondary" id="markStart">标记起点</button><button class="secondary"
+            id="markEnd">标记终点并添加</button><span class="spacer"></span><button class="secondary zoom-button" id="zoomOut"
+            aria-label="缩小波形">−</button><span class="zoom-level" id="zoomLevel">1×</span><button
+            class="secondary zoom-button" id="zoomIn" aria-label="放大波形">＋</button><button class="secondary"
+            id="zoomReset">重置视图</button></div>
+
+        <section class="card side-card references-card">
+          <div class="references-head">
+            <h2>参考片段</h2><button class="ghost references-toggle" id="toggleReferences" type="button"
+              aria-expanded="false" aria-controls="referencesContent" aria-label="展开参考片段">⌄</button>
+          </div>
+          <div id="referencesContent" hidden>
+            <p>路径填写本机可访问的音频文件，歌词填写该参考音频实际唱词。多个目标片段可以共用一条参考。</p>
+            <div class="ref-list" id="references"></div><button class="addref" id="addRef">＋ 添加参考音频</button>
+          </div>
+        </section>
+        <div class="section-head">
+          <h2>保留片段</h2><span class="hint" id="segmentCount">0 段</span>
+        </div>
+        <div class="seglist" id="segments">
+          <div class="empty">载入音频后，在波形上拖拽添加分段</div>
+        </div>
+      </main>
+      <aside class="fields">
+        <section class="card side-card">
+          <div class="notice">导出目录会包含原格式音频切片、可直接用于批量推理的 JSONL，以及单独保存起止时间的 JSONL。推理时将输出目录设为该目录，生成的 <code>id.wav</code>
+            可直接导入拼接</div>
+        </section>
+      </aside>
+    </div>
+    <div class="foot">本地运行 · 音频与文件仅由本机工具处理</div>
   </div>
-  <div class="foot">本地运行 · 音频与文件仅由本机工具处理</div>
-</div>
-<script src="/segment_builder.js" defer></script>
+  <script src="/segment_builder.js" defer></script>
 </body>
+
 </html>

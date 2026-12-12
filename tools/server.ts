@@ -2,14 +2,12 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/bun";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
 const app = new Hono();
 const toolsDir = import.meta.dir;
-const sessionsDir = path.join(tmpdir(), "yingmusic-segment-builder");
-const sessionExtensions = new Map<string, string>();
+const sessionsDir = path.join(toolsDir, ".temp");
 const audioExtensions = new Set([
   ".wav", ".flac", ".mp3", ".m4a", ".mp4", ".3gp", ".ogg", ".opus",
   ".webm", ".mka", ".mkv", ".aac", ".wma", ".caf", ".aiff",
@@ -24,8 +22,8 @@ app.get("/favicon.ico", (context) => context.body(null, 204));
 
 app.get("/api/audio/:sessionId", async (context) => {
   const sessionId = context.req.param("sessionId");
-  const extension = sessionExtensions.get(sessionId);
-  if (!extension) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
+  const extension = context.req.query("extension")?.toLowerCase();
+  if (!extension || !audioExtensions.has(extension)) return context.json({ error: "音频会话无效，请重新载入歌曲" }, 404);
   const target = sessionPath(sessionId, extension);
   try {
     const audio = await readFile(target);
@@ -73,19 +71,18 @@ app.post("/api/audio", async (context) => {
 
   const sessionId = randomUUID();
   const target = sessionPath(sessionId, extension);
-  sessionExtensions.set(sessionId, extension);
   await writeFile(target, Buffer.from(await audio.arrayBuffer()));
-  return context.json({ sessionId, url: `/api/audio/${sessionId}`, name: path.basename(audio.name) });
+  return context.json({ sessionId, extension, url: `/api/audio/${sessionId}?extension=${encodeURIComponent(extension)}`, name: path.basename(audio.name) });
 });
 
 app.post("/api/cut", async (context) => {
-  const payload = await context.req.json<{ sessionId: string; start: number; end: number }>();
+  const payload = await context.req.json<{ sessionId: string; extension: string; start: number; end: number }>();
   if (!Number.isFinite(payload.start) || !Number.isFinite(payload.end) || payload.start < 0 || payload.end <= payload.start) {
     return context.json({ error: "分段起止时间无效" }, 400);
   }
 
-  const extension = sessionExtensions.get(payload.sessionId);
-  if (!extension) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
+  const extension = payload.extension?.toLowerCase();
+  if (!extension || !audioExtensions.has(extension)) return context.json({ error: "音频会话无效，请重新载入歌曲" }, 404);
   const source = sessionPath(payload.sessionId, extension);
   const output = path.join(sessionsDir, `${randomUUID()}${extension}`);
   try {
@@ -143,7 +140,7 @@ app.onError((error, context) => context.json({ error: errorMessage(error) }, 500
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
-  port: Number(Bun.env.PORT ?? 0),
+  port: 23336,
   fetch: app.fetch,
 });
 const url = `http://${server.hostname}:${server.port}`;
@@ -153,7 +150,7 @@ if (process.platform === "win32") {
 }
 
 function sessionPath(sessionId: string, extension: string): string {
-  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) throw new Error("无效的音频会话");
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId) || !audioExtensions.has(extension)) throw new Error("无效的音频会话");
   return path.join(sessionsDir, `${sessionId}${extension}`);
 }
 
