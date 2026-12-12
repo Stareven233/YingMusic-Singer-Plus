@@ -1,0 +1,4 @@
+node_modules/
+*.py[cod]
+.temp/
+_todo.md

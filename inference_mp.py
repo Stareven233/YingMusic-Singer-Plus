@@ -41,11 +41,18 @@ from tqdm import tqdm
 
 def load_jsonl(path: str) -> list[dict]:
     items = []
-    with open(path, "r", encoding="utf-8") as f:
+    jsonl_path = Path(path).resolve()
+    with jsonl_path.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if line:
-                items.append(json.loads(line))
+                item = json.loads(line)
+                # 分段工具写入相对路径，统一按 JSONL 所在目录解析。
+                for key in ("melody_ref_path", "timbre_ref_path"):
+                    audio_path = Path(item[key])
+                    if not audio_path.is_absolute():
+                        item[key] = str((jsonl_path.parent / audio_path).resolve())
+                items.append(item)
     return items
 
 

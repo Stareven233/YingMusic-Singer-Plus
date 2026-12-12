@@ -61,7 +61,7 @@
 - 代码没有单独校验 timbre ref 时长；真正的硬上限在 models/model.py：max_duration=4096 个 VAE 帧（44100/2048 ≈ 21.53 帧/秒，约 190 秒），这是参考音频 + 旋律音频 + 生成段的总长。超长会被 clamp 截断，不报错但内容会缺。
 - 官方示例全部在 6.5-16.7 秒之间；本地实测 16.7 秒参考 + 79.8 秒旋律可正常出声。
 - 推荐 10-20 秒、包含完整几句歌词的干声：太短音色信息不足，太长浪费显存和注意力计算（注意力开销随总长平方增长）。
-- 歌词音素会被截断到总序列长度，参考 + 旋律越长，留给目标歌词的空间越少，别把 190 秒用满。
+- 歌词音素会被截断到总序列长度，参考 + 旋律越长，留给目标歌词的空间越少，别把 190 秒用满。实际上30秒就顶天了，再长效果急剧下降
 
 ### 2.4 只改词：参考音频直接用目标歌曲本身最好
 
@@ -155,16 +155,23 @@ uv run inference_mp.py --input_type jsonl --input_path .temp\inference.jsonl --o
 
 ```json
 {
-  "id": "my-test",
-  "melody_ref_path": "path/to/melody.wav",
-  "melody_ref_text": "第一句歌词|第二句歌词",
-  "timbre_ref_path": "path/to/timbre.wav",
-  "timbre_ref_text": "参考音频对应的歌词"
+  "id": "segment-001",
+  "melody_ref_path": "path/to/segments/segment-001.wav",
+  "timbre_ref_path": "path/to/reference.wav",
+  "timbre_ref_text": "参考音频对应的歌词",
+  "gen_text": "要生成的目标歌词"
 }
 ```
 
-- 歌词用 `|` 分隔句段，`inference_mp.py` 只读文本字段，不读 LRC 时间戳，模型按旋律音频长度自动做句级对齐。
+- `inference_mp.py` 用 `id` 命名输出文件为 `<id>.wav`，目标歌词字段是 `gen_text`，参考歌词字段是 `timbre_ref_text`。旧示例中的 `melody_ref_text` 不会被批量推理读取。
+- 歌词可用 `|` 分隔句段，批量推理不读取 LRC 时间戳，模型按旋律音频长度自动做句级对齐。
 - 若需更稳定的逐句对齐，应按 LRC 切分短句逐段推理后再拼接。
+
+### 3.6 可视化分段工具
+
+在 `tools/` 目录运行 `bun install` 安装依赖，再运行 `bun run start` 启动本地网页工具。将歌曲拖入波形后拖拽选择保留片段，为每段填写目标歌词并选择参考音频，导出时会在浏览器授权的文件夹创建 `segments/`、`<歌曲名>_inference.jsonl` 和对应的时间戳 JSONL。
+
+使用 `inference_mp.py` 推理时，将 `--output_dir` 指向保存输入 JSONL 的同一文件夹。JSONL 中的相对音频路径按 JSONL 所在目录解析。之后在工具中选择该结果文件夹，工具按 `id` 读取生成的 `<id>.wav`，根据时间戳将片段放回歌曲位置，其他区间以静音填充，并输出 `<歌曲名>_stitched.wav`。
 
 ---
 
