@@ -34,9 +34,9 @@ from pathlib import Path
 import torch
 import torchaudio
 from huggingface_hub import hf_hub_download
+from tqdm import tqdm
 
 from runtime_env import require_local_ckpt
-from tqdm import tqdm
 
 
 def load_jsonl(path: str) -> list[dict]:
@@ -149,8 +149,7 @@ def load_lyric_edit_bench(input_type) -> list[dict]:
 
 def worker(
     rank: int,
-    world_size: int,
-    items: list[dict],
+    shard: list[dict],
     output_dir: str,
     ckpt_path: str,
     args: argparse.Namespace,
@@ -166,9 +165,6 @@ def worker(
     model.to(device)
     model.eval()
 
-    # ---- Shard: each worker handles its own partition ----
-    shard = items[rank::world_size]
-
     # ---- Only rank 0 shows the progress bar (unless --show_all_progress is set) ----
     pbar = tqdm(
         shard,
@@ -181,7 +177,9 @@ def worker(
     success, fail = 0, 0
     for item in pbar:
         item_id = item.get("id", f"unknown_{success + fail}")
-        out_path = os.path.join(output_dir, f"{item_id}.wav")
+        # 推理结果与输入片段放在一起，便于分段工具直接识别并拼接。
+        melody_path = Path(item["melody_ref_path"]).resolve()
+        out_path = melody_path.with_name(f"{item_id}_out{melody_path.suffix}")
 
         # Skip files that already exist
         if os.path.exists(out_path) and not args.overwrite:
@@ -190,7 +188,7 @@ def worker(
             continue
 
         try:
-            with torch.no_grad():
+            with torch.inference_mode():
                 audio, sr = model(
                     ref_audio_path=item["timbre_ref_path"],
                     melody_audio_path=item["melody_ref_path"],
@@ -206,7 +204,8 @@ def worker(
                     else torch.randint(0, 2**32, (1,)).item(),
                 )
 
-            torchaudio.save(out_path, audio, sample_rate=sr)
+            torchaudio.save(str(out_path), audio, sample_rate=sr)
+            del audio
             success += 1
 
         except Exception as e:
@@ -257,7 +256,7 @@ def main():
         type=str,
         required=False,
         help="Model checkpoint path (directory saved by save_pretrained)",
-        default=None,
+        default="./checkpoints",
     )
 
     # ---- Inference parameters ----
@@ -316,7 +315,7 @@ def main():
     # ---- Launch processes ----
     if num_gpus == 1:
         # Single GPU: run directly without spawning
-        worker(0, 1, items, args.output_dir, args.ckpt_path, args)
+        worker(0, items, args.output_dir, args.ckpt_path, args)
     else:
         import torch.multiprocessing as mp
         mp.set_start_method("spawn", force=True)
@@ -324,7 +323,8 @@ def main():
         for rank in range(num_gpus):
             p = mp.Process(
                 target=worker,
-                args=(rank, num_gpus, items, args.output_dir, args.ckpt_path, args),
+                # 每个子进程只接收自己的数据分片，避免复制整份 JSONL 列表。
+                args=(rank, items[rank::num_gpus], args.output_dir, args.ckpt_path, args),
             )
             p.start()
             processes.append(p)
