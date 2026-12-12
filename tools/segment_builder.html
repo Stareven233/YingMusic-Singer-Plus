@@ -19,7 +19,7 @@
           <p>准备 JSONL · 精确分段 · 时间轴拼接</p>
         </div>
       </div>
-      <div class="top-actions"><button class="secondary" id="draftBtn">暂存进度</button><button class="secondary"
+      <div class="top-actions"><button class="secondary" id="draftBtn">暂存进度</button><button class="secondary" id="importProgressBtn">导入进度</button><button class="secondary" id="exportProgressBtn">导出进度</button><input id="progressFile" type="file" accept="application/json,.json" hidden><button class="secondary"
           id="importBtn">导入 JSONL 并拼接</button><button id="exportBtn" disabled>导出分段与 JSONL</button></div>
     </header>
     <div class="layout">
@@ -33,10 +33,11 @@
             type="file" accept="audio/*,.flac,.wav,.mp3,.m4a,.ogg,.opus,.aiff"></label>
         <div class="song" id="song">
           <div class="icon">♫</div>
-          <div>
+          <div class="song-info">
             <div class="song-name" id="songName"></div>
             <div class="song-meta" id="songMeta"></div>
           </div>
+          <button class="secondary" id="changeAudioBtn" type="button">更换音频</button>
         </div>
         <div class="wave-wrap" id="waveWrap"><canvas id="wave"></canvas>
           <div class="timebar"><span id="timeStart">00:00</span><span id="durationLabel">00:00</span></div>

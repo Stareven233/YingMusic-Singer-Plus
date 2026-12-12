@@ -204,6 +204,11 @@ button:disabled {
     place-items: center
 }
 
+.song-info {
+    flex: 1;
+    min-width: 0
+}
+
 .song-name {
     font-size: 13px;
     font-weight: 600
