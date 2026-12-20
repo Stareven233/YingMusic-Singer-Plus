@@ -169,7 +169,7 @@ uv run inference_mp.py --input_type jsonl --input_path .temp\inference.jsonl --o
 
 ### 3.6 可视化分段工具
 
-在 `tools/` 目录运行 `bun install` 安装依赖，再运行 `bun run start` 启动本地网页工具。将歌曲拖入波形后拖拽选择保留片段，为每段填写目标歌词并选择参考音频，导出时会在浏览器授权的文件夹创建 `segments/`、`<歌曲名>_inference.jsonl` 和对应的时间戳 JSONL。
+在 `tools/` 目录运行 `bun install` 安装依赖，再运行 `bun run start` 启动本地网页工具。将歌曲拖入波形后拖拽选择保留片段，为每段填写目标歌词并选择参考音频，导出时会在浏览器授权的文件夹创建切片音频、`<歌曲名>_inference.jsonl` 和对应的时间戳 JSON；时间戳 JSON 同时内嵌可通过“导入进度”恢复的进度数据。
 
 使用 `inference_mp.py` 推理时，将 `--output_dir` 指向保存输入 JSONL 的同一文件夹。JSONL 中的相对音频路径按 JSONL 所在目录解析。之后在工具中选择该结果文件夹，工具按 `id` 读取生成的 `<id>.wav`，根据时间戳将片段放回歌曲位置，其他区间以静音填充，并输出 `<歌曲名>_stitched.wav`。
 
