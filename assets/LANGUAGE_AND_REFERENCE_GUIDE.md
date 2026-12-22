@@ -70,7 +70,7 @@
   - 参考与旋律同曲同段，模型的条件前缀（音频↔文本↔旋律）自洽，节奏和断句最稳；
   - 语言必然一致，避开 2.2 的所有坑。
 - 官方 lyric_edit 示例就是这种用法：melody_ref_path 和 timbre_ref_path 指向同一个 SingEdit_EN_01.wav。
-- 注意：ref 必须是纯人声（带伴奏先分离）、ref_text 要与这段实际唱的词一致；ref 与旋律内容重叠不会出错（生成段从旋律起点重新生成），但会白白占用时长预算。
+- 注意：ref 必须是纯人声（带伴奏先分离）、ref_text 要与这段实际唱的词一致；melody_ref 与 timbre_ref 同一段音频实测效果最好
 
 ### 2.5 lyric_edit vs melody_control：只改词时两个音频传同一个文件
 

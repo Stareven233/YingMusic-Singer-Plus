@@ -60,7 +60,15 @@
           </div>
         </section>
         <div class="section-head">
-          <h2>保留片段</h2><span class="hint" id="segmentCount">0 段</span>
+          <h2>保留片段</h2>
+          <div class="segment-controls">
+            <span class="hint" id="segmentCount">0 段</span>
+            <label class="toggle" for="reverseSegments">
+              <input id="reverseSegments" type="checkbox" checked>
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span>倒序</span>
+            </label>
+          </div>
         </div>
         <div class="seglist" id="segments">
           <div class="empty">载入音频后，在波形上拖拽添加分段</div>

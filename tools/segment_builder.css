@@ -154,6 +154,62 @@ button:disabled {
     color: #8a938e
 }
 
+.segment-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px
+}
+
+.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #66716b;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none
+}
+
+.toggle input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none
+}
+
+.toggle-track {
+    width: 32px;
+    height: 18px;
+    padding: 2px;
+    border-radius: 999px;
+    background: #dce3dd;
+    transition: background .15s
+}
+
+.toggle-track::after {
+    content: '';
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 3px #26392c33;
+    transition: transform .15s
+}
+
+.toggle input:checked + .toggle-track {
+    background: #00a075
+}
+
+.toggle input:checked + .toggle-track::after {
+    transform: translateX(14px)
+}
+
+.toggle input:focus-visible + .toggle-track {
+    box-shadow: 0 0 0 3px #00a07533
+}
+
 .drop {
     border: 1px dashed #d4dcd5;
     border-radius: 13px;
@@ -386,9 +442,25 @@ canvas {
     border-color: #96ae77
 }
 
-.segment select {
+.segment-ref-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    margin-top: 8px
+}
+
+.segment-ref-row select {
+    flex: 0 0 auto;
     border: none;
     font-size: 12px;
+    margin-top: 0
+}
+
+.segment-ref-row textarea {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0
 }
 
 .fields {
