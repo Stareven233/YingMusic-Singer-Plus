@@ -150,7 +150,7 @@ def load_lyric_edit_bench(input_type) -> list[dict]:
 def worker(
     rank: int,
     shard: list[dict],
-    output_dir: str,
+    output_dir: Path | None,
     ckpt_path: str,
     args: argparse.Namespace,
 ):
@@ -177,9 +177,14 @@ def worker(
     success, fail = 0, 0
     for item in pbar:
         item_id = item.get("id", f"unknown_{success + fail}")
-        # 推理结果与输入片段放在一起，便于分段工具直接识别并拼接。
         melody_path = Path(item["melody_ref_path"]).resolve()
-        out_path = melody_path.with_name(f"{item_id}_out{melody_path.suffix}")
+        output_name = f"{item_id}_out{melody_path.suffix}"
+        # 未指定输出目录时与输入片段放一起，便于分段工具直接识别并拼接。
+        out_path = (
+            output_dir / output_name
+            if output_dir is not None
+            else melody_path.with_name(output_name)
+        )
 
         # Skip files that already exist
         if os.path.exists(out_path) and not args.overwrite:
@@ -246,8 +251,8 @@ def main():
     parser.add_argument(
         "--output_dir",
         type=str,
-        required=True,
-        help="Output directory",
+        default=None,
+        help="Output directory (default: alongside each input audio)",
     )
 
     # ---- Model ----
@@ -309,13 +314,20 @@ def main():
     assert num_gpus > 0, "No GPUs available"
     print(f"Using {num_gpus} GPU(s)")
 
-    # ---- Create output directory ----
-    os.makedirs(args.output_dir, exist_ok=True)
+    # ---- Resolve output directory ----
+    # 空字符串等同于未指定，方便脚本按需留空后回退到输入音频目录。
+    output_dir = (
+        Path(args.output_dir).expanduser().resolve()
+        if args.output_dir and args.output_dir.strip()
+        else None
+    )
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
 
     # ---- Launch processes ----
     if num_gpus == 1:
         # Single GPU: run directly without spawning
-        worker(0, items, args.output_dir, args.ckpt_path, args)
+        worker(0, items, output_dir, args.ckpt_path, args)
     else:
         import torch.multiprocessing as mp
         mp.set_start_method("spawn", force=True)
@@ -324,7 +336,7 @@ def main():
             p = mp.Process(
                 target=worker,
                 # 每个子进程只接收自己的数据分片，避免复制整份 JSONL 列表。
-                args=(rank, items[rank::num_gpus], args.output_dir, args.ckpt_path, args),
+                args=(rank, items[rank::num_gpus], output_dir, args.ckpt_path, args),
             )
             p.start()
             processes.append(p)
@@ -332,7 +344,7 @@ def main():
         for p in processes:
             p.join()
 
-    print(f"\nInference complete! Output directory: {args.output_dir}")
+    print(f"\nInference complete! Output directory: {output_dir or 'input audio directories'}")
 
 
 if __name__ == "__main__":
