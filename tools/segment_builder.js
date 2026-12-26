@@ -44,10 +44,31 @@ function resizeCanvas() { if(!state.audio) return; const ratio = devicePixelRati
 function drawWave() { if(!state.audio) return; const w = canvas.clientWidth, h = canvas.clientHeight; if(!w || !h) return; const inset = Math.min(24, w / 12), plotWidth = w - inset * 2, visibleDuration = state.duration / state.zoom, viewEnd = state.viewStart + visibleDuration, data = state.audio.getChannelData(0), sampleRate = state.audio.sampleRate, mid = h / 2; const xAt = time => inset + (time - state.viewStart) / visibleDuration * plotWidth; ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#f7f9f5'; ctx.fillRect(0, 0, w, h); ctx.save(); ctx.beginPath(); ctx.rect(inset, 0, plotWidth, h); ctx.clip(); ctx.strokeStyle = '#b5c69e'; ctx.lineWidth = 1; ctx.beginPath(); for(let x = 0; x < plotWidth; x++) { const from = Math.max(0, Math.floor((state.viewStart + x / plotWidth * visibleDuration) * sampleRate)), to = Math.min(data.length, Math.max(from + 1, Math.ceil((state.viewStart + (x + 1) / plotWidth * visibleDuration) * sampleRate))); let min = 1, max = -1; for(let i = from; i < to; i++) { min = Math.min(min, data[i]); max = Math.max(max, data[i]) } ctx.moveTo(inset + x, mid + min * mid * .82); ctx.lineTo(inset + x, mid + max * mid * .82) } ctx.stroke(); for(const seg of state.segments) { const x1 = xAt(seg.start), x2 = xAt(seg.end); ctx.fillStyle = '#93b67535'; ctx.fillRect(x1, 0, x2 - x1, h); ctx.strokeStyle = '#83a364'; ctx.lineWidth = 1; ctx.strokeRect(x1 + .5, 1, x2 - x1 - 1, h - 2) } if(state.dragStart !== null) { const a = xAt(Math.min(state.dragStart, state.playhead)), b = xAt(Math.max(state.dragStart, state.playhead)); ctx.fillStyle = '#bddb7c60'; ctx.fillRect(a, 0, b - a, h) } if(state.selectionStart !== null) { const sx = xAt(state.selectionStart); ctx.strokeStyle = '#d18a45'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke(); ctx.setLineDash([]) } const px = xAt(state.playhead); ctx.strokeStyle = '#3a5643'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke(); ctx.restore(); ctx.fillStyle = '#dfe5db'; ctx.fillRect(0, 0, inset, h); ctx.fillRect(w - inset, 0, inset, h); $('zoomLevel').textContent = `${state.zoom.toFixed(state.zoom < 2 ? 1 : 0)}×`; $('timeStart').textContent = fmt(state.viewStart); $('durationLabel').textContent = fmt(viewEnd) }
 // 粘贴时只清理剪贴板末尾空白，保留选区外已有歌词
 function trimPastedTrailingWhitespace(event, element) { const pastedText = event.clipboardData?.getData('text/plain'); if(pastedText === undefined) return; const cleanedText = pastedText.replace(/\s+$/u, ''); if(cleanedText === pastedText) return; event.preventDefault(); element.setRangeText(cleanedText, element.selectionStart, element.selectionEnd, 'end'); element.dispatchEvent(new Event('input', { bubbles: true })) }
-// 失焦时清理输入框首尾空白，中间歌词格式保持不变
-function trimInputWhitespace(element) { const trimmed = element.value.trim(); if(trimmed === element.value) return; element.value = trimmed; element.dispatchEvent(new Event('input', { bubbles: true })) }
-// 粘贴时只清理剪贴板内容首尾空白，避免留下不可见的多余字符
-function trimPastedWhitespace(event, element) { const pastedText = event.clipboardData?.getData('text/plain'); if(pastedText === undefined) return; const cleanedText = pastedText.trim(); if(cleanedText === pastedText) return; event.preventDefault(); element.setRangeText(cleanedText, element.selectionStart, element.selectionEnd, 'end'); element.dispatchEvent(new Event('input', { bubbles: true })) }
+function normalizeLyricLine(value, trimEdges = false) { const normalized = value.replace(/\s+/gu, ' '); return trimEdges ? normalized.trim() : normalized }
+// 保留片段歌词只允许单行：输入时折叠连续空白，失焦时再清理首尾
+function normalizeLyricField(element, trimEdges = false) {
+  const raw = element.value, start = element.selectionStart ?? raw.length, end = element.selectionEnd ?? start, collapsed = raw.replace(/\s+/gu, ' '), normalized = trimEdges ? collapsed.trim() : collapsed;
+  if(normalized === raw) return;
+  const leading = trimEdges ? collapsed.length - collapsed.trimStart().length : 0;
+  const mapPosition = position => Math.max(0, Math.min(normalized.length, raw.slice(0, position).replace(/\s+/gu, ' ').length - leading));
+  element.value = normalized;
+  element.setSelectionRange(mapPosition(start), mapPosition(end));
+}
+function bindLyricField(element, applyValue) {
+  const sync = trimEdges => { normalizeLyricField(element, trimEdges); applyValue(element.value) };
+  element.oninput = event => { if(!event.isComposing) sync(false) };
+  element.oncompositionend = () => sync(false);
+  element.onblur = () => sync(true);
+  element.onpaste = event => {
+    const pastedText = event.clipboardData?.getData('text/plain');
+    if(pastedText === undefined) return;
+    const normalizedText = normalizeLyricLine(pastedText, true);
+    if(normalizedText === pastedText) return;
+    event.preventDefault();
+    element.setRangeText(normalizedText, element.selectionStart, element.selectionEnd, 'end');
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+}
 function renderRefs() { $('references').innerHTML = state.references.map(r => `<div class="ref"><div class="ref-top"><span class="hint">参考 #${state.references.indexOf(r) + 1}</span><button class="ghost danger" data-ref-delete="${r.id}">移除</button></div><input data-ref-path="${r.id}" placeholder="参考音频路径，例如 D:\\audio\\ref.wav" value="${escapeHtml(r.path)}"><textarea data-ref-text="${r.id}" placeholder="参考音频对应歌词">${escapeHtml(r.text)}</textarea></div>`).join(''); document.querySelectorAll('[data-ref-path]').forEach(el => el.oninput = () => { const r = state.references.find(x => x.id === el.dataset.refPath); if(r) { r.path = el.value; document.querySelectorAll(`[data-ref="${r.id}"] option`).forEach(option => { if(option.value === r.id) option.textContent = r.path || '未命名参考' }) } }); document.querySelectorAll('[data-ref-text]').forEach(el => { el.oninput = () => { const r = state.references.find(x => x.id === el.dataset.refText); if(r) r.text = el.value }; el.onpaste = event => trimPastedTrailingWhitespace(event, el) }); document.querySelectorAll('[data-ref-delete]').forEach(el => el.onclick = () => { state.references = state.references.filter(r => r.id !== el.dataset.refDelete); state.segments.forEach(s => { if(s.referenceId === el.dataset.refDelete) s.referenceId = '' }); renderRefs(); renderSegments() }); renderSegments() }
 function showLoadedAudio(sourceName, sourceType, audioUrl, draft = null) {
   state.sourceName = sourceName;
@@ -91,6 +112,7 @@ function renderSegments() {
   // 倒序只改变展示顺序，不修改 state 中的时间顺序和导出顺序。
   const displaySegments = [...state.segments].sort((a, b) => reverseOrder ? b.start - a.start : a.start - b.start);
   $('segmentCount').textContent = `${state.segments.length} 段`;
+  $('editLyricsBtn').disabled = !state.segments.length;
   $('exportBtn').disabled = !state.sessionId || !state.segments.length;
   $('segments').innerHTML = displaySegments.length ? displaySegments.map(s => {
     const referenceId = s.referenceId || SELF_REFERENCE_ID;
@@ -99,14 +121,10 @@ function renderSegments() {
     return `<div class="segment"><div><div class="seg-head"><span>片段 ${label}</span><span class="pill">${fmt(s.start)} — ${fmt(s.end)}</span></div><textarea data-text="${s.id}" placeholder="填写该片段的新歌词">${escapeHtml(s.text)}</textarea><div class="segment-ref-row"><select data-ref="${s.id}" aria-label="片段 ${label} 的参考音频"><option value="${SELF_REFERENCE_ID}" ${usesSelf ? 'selected' : ''}>自身片段</option>${state.references.map(r => `<option value="${r.id}" ${r.id === referenceId ? 'selected' : ''}>${escapeHtml(r.path || '未命名参考')}</option>`).join('')}</select><textarea data-segment-ref-text="${s.id}" placeholder="填写该片段原歌词"${usesSelf ? '' : ' hidden'}>${escapeHtml(s.referenceText || '')}</textarea></div></div><div class="seg-tools"><button class="secondary" data-play="${s.id}" aria-label="试听片段 ${label}">▶ 试听</button><button class="ghost danger" data-delete="${s.id}">删除</button></div></div>`;
   }).join('') : '<div class="empty">在波形上拖拽添加分段</div>';
   document.querySelectorAll('[data-text]').forEach(el => {
-    el.oninput = () => { const s = segmentById(el.dataset.text); if(s) s.text = el.value };
-    el.onblur = () => trimInputWhitespace(el);
-    el.onpaste = event => trimPastedWhitespace(event, el);
+    bindLyricField(el, value => { const s = segmentById(el.dataset.text); if(s) s.text = value });
   });
   document.querySelectorAll('[data-segment-ref-text]').forEach(el => {
-    el.oninput = () => { const s = segmentById(el.dataset.segmentRefText); if(s) s.referenceText = el.value };
-    el.onblur = () => trimInputWhitespace(el);
-    el.onpaste = event => trimPastedWhitespace(event, el);
+    bindLyricField(el, value => { const s = segmentById(el.dataset.segmentRefText); if(s) s.referenceText = value });
   });
   document.querySelectorAll('[data-ref]').forEach(el => el.onchange = () => {
     const s = segmentById(el.dataset.ref);
@@ -117,6 +135,66 @@ function renderSegments() {
   });
   document.querySelectorAll('[data-play]').forEach(el => el.onclick = () => playSegment(el.dataset.play));
   document.querySelectorAll('[data-delete]').forEach(el => el.onclick = () => { state.segments = state.segments.filter(s => String(s.id) !== el.dataset.delete); renumberSegments(); renderSegments(); drawWave() }) }
+function renderLyricsDialog() {
+  const orderedSegments = [...state.segments].sort((a, b) => a.start - b.start);
+  const gutterHtml = orderedSegments.map(segment => {
+    const usesSelf = (segment.referenceId || SELF_REFERENCE_ID) === SELF_REFERENCE_ID;
+    const label = String(segment.id).padStart(2, '0');
+    return `<div class="lyric-gutter-row"><strong>片段 ${label}</strong><span class="lyric-gutter-time">${fmt(segment.start)} — ${fmt(segment.end)}</span><span class="reference-state${usesSelf ? '' : ' external'}">${usesSelf ? '自身' : '其他'}</span></div>`;
+  }).join('');
+  $('lyricsEditorRows').innerHTML = orderedSegments.length ? [
+    `<div class="lyric-bulk-gutter lyric-target-gutter" aria-hidden="true">${gutterHtml}</div>`,
+    '<textarea class="lyric-bulk-textarea lyric-target-editor" id="lyricsTargetEditor" wrap="off" spellcheck="false" placeholder="目标歌词" aria-label="片段目标歌词"></textarea>',
+    '<textarea class="lyric-bulk-textarea lyric-reference-editor" id="lyricsReferenceEditor" wrap="off" spellcheck="false" placeholder="原歌词" aria-label="片段原歌词"></textarea>',
+  ].join('') : '<div class="empty">暂无片段</div>';
+  if(!orderedSegments.length) return;
+  const targetEditor = $('lyricsTargetEditor'), referenceEditor = $('lyricsReferenceEditor');
+  // 外部参考不采用片段原歌词：弹窗不回显旧值，但输入仍写回片段数据，切换回自身参考后生效。
+  const initialReferenceLines = orderedSegments.map(segment => (segment.referenceId || SELF_REFERENCE_ID) === SELF_REFERENCE_ID ? segment.referenceText || '' : '');
+  targetEditor.value = orderedSegments.map(segment => segment.text || '').join('\n');
+  referenceEditor.value = initialReferenceLines.join('\n');
+  const updateLineCounts = () => {
+    const targetLines = targetEditor.value.split(/\r?\n/).length, referenceLines = referenceEditor.value.split(/\r?\n/).length;
+    $('lyricsDialogCount').textContent = `${orderedSegments.length} 段 · 目标 ${targetLines} 行 · 原词 ${referenceLines} 行`;
+    $('lyricsDialogCount').classList.toggle('warning', targetLines !== orderedSegments.length || referenceLines !== orderedSegments.length);
+  };
+  targetEditor.oninput = () => {
+    const lines = targetEditor.value.split(/\r?\n/);
+    orderedSegments.forEach((segment, index) => {
+      const text = lines[index] ?? '';
+      segment.text = text;
+      const inlineField = document.querySelector(`[data-text="${segment.id}"]`);
+      if(inlineField) inlineField.value = text;
+    });
+    updateLineCounts();
+  };
+  referenceEditor.oninput = () => {
+    const lines = referenceEditor.value.split(/\r?\n/);
+    orderedSegments.forEach((segment, index) => {
+      const usesSelf = (segment.referenceId || SELF_REFERENCE_ID) === SELF_REFERENCE_ID;
+      const referenceText = lines[index] ?? '';
+      // 外部参考行初始为空；只有用户改动过该行才写回，避免空行覆盖原有的自身参考歌词。
+      if(!usesSelf && referenceText === initialReferenceLines[index]) return;
+      initialReferenceLines[index] = referenceText;
+      segment.referenceText = referenceText;
+      const inlineField = document.querySelector(`[data-segment-ref-text="${segment.id}"]`);
+      if(inlineField) inlineField.value = referenceText;
+    });
+    updateLineCounts();
+  };
+  updateLineCounts();
+}
+function openLyricsDialog() {
+  if(!state.segments.length) return;
+  renderLyricsDialog();
+  const dialog = $('lyricsDialog');
+  if(!dialog.open) dialog.showModal();
+  document.body.classList.add('modal-open');
+}
+function closeLyricsDialog() {
+  const dialog = $('lyricsDialog');
+  if(dialog.open) dialog.close();
+}
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) }
 // 导出始终按原音频开始时间升序，页面倒序展示不影响文件编号和 JSONL 顺序。
 $('exportBtn').onclick = async () => {
@@ -208,6 +286,11 @@ $('markStart').onclick = () => { state.selectionStart = state.playhead; drawWave
 $('markEnd').onclick = () => { if(state.selectionStart === null) { message('请先标记片段起点', true); return } const start = Math.min(state.selectionStart, state.playhead), end = Math.max(state.selectionStart, state.playhead); if(end - start < .01) { message('片段长度需要大于 0.01 秒', true); return } state.segments.push({ id: state.segments.length + 1, start, end, text: '', referenceId: SELF_REFERENCE_ID, referenceText: '' }); renumberSegments(); state.selectionStart = null; renderSegments(); drawWave(); message(`已添加 ${fmt(start)} 至 ${fmt(end)}`) };
 $('addRef').onclick = () => { state.references.push({ id: `reference-${crypto.randomUUID()}`, path: '', text: '' }); renderRefs() };
 $('toggleReferences').onclick = () => { const toggle = $('toggleReferences'), content = $('referencesContent'), expanded = toggle.getAttribute('aria-expanded') === 'true'; toggle.setAttribute('aria-expanded', String(!expanded)); toggle.setAttribute('aria-label', expanded ? '展开参考片段' : '收起参考片段'); toggle.textContent = expanded ? '⌄' : '⌃'; content.hidden = expanded };
+$('editLyricsBtn').onclick = openLyricsDialog;
+$('closeLyricsDialogBtn').onclick = closeLyricsDialog;
+$('doneLyricsBtn').onclick = closeLyricsDialog;
+$('lyricsDialog').addEventListener('click', event => { if(event.target === event.currentTarget) closeLyricsDialog() });
+$('lyricsDialog').addEventListener('close', () => { document.body.classList.remove('modal-open'); renderSegments() });
 $('reverseSegments').onchange = renderSegments;
 // 目录授权保留在浏览器端，服务端只通过 HTTP 收发音频数据
 async function writeTextFile(directory, name, text) { await writeBlobFile(directory, name, new Blob([text], { type: 'application/jsonl;charset=utf-8' })) }

@@ -63,6 +63,7 @@
           <h2>保留片段</h2>
           <div class="segment-controls">
             <span class="hint" id="segmentCount">0 段</span>
+            <button class="secondary lyric-edit-button" id="editLyricsBtn" type="button" disabled>编辑歌词</button>
             <label class="toggle" for="reverseSegments">
               <input id="reverseSegments" type="checkbox" checked>
               <span class="toggle-track" aria-hidden="true"></span>
@@ -83,6 +84,26 @@
     </div>
     <div class="foot">本地运行 · 音频与文件仅由本机工具处理</div>
   </div>
+  <dialog class="lyric-dialog" id="lyricsDialog" aria-labelledby="lyricsDialogTitle">
+    <div class="lyric-dialog-head">
+      <div>
+        <h2 id="lyricsDialogTitle">编辑歌词</h2>
+        <span class="hint" id="lyricsDialogCount"></span>
+      </div>
+      <button class="ghost lyric-dialog-close" id="closeLyricsDialogBtn" type="button" aria-label="关闭歌词编辑">×</button>
+    </div>
+    <div class="lyric-dialog-body">
+      <div class="lyric-edit-head" aria-hidden="true">
+        <span>片段</span>
+        <span>片段目标歌词</span>
+        <span>片段原歌词 <small>仅自身参考生效</small></span>
+      </div>
+      <div class="lyric-bulk-editor" id="lyricsEditorRows"></div>
+    </div>
+    <div class="lyric-dialog-foot">
+      <button id="doneLyricsBtn" type="button">完成</button>
+    </div>
+  </dialog>
   <script src="/segment_builder.js" defer></script>
 </body>
 
