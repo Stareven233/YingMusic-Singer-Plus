@@ -1,4 +1,4 @@
-const state = { audio: null, sessionId: null, sourceName: '', sourceHash: '', extension: '', duration: 0, segments: [], references: [], dragStart: null, selectionStart: null, playhead: 0, preview: null, zoom: 1, viewStart: 0, panStart: null, previewSegmentEnd: null, seekId: 0 };
+const state = { audio: null, sessionId: null, sourceName: '', sourceHash: '', extension: '', sourceBlob: null, duration: 0, segments: [], references: [], dragStart: null, selectionStart: null, playhead: 0, preview: null, zoom: 1, viewStart: 0, panStart: null, previewSegmentEnd: null, seekId: 0 };
 const SELF_REFERENCE_ID = 'self';
 const $ = id => document.getElementById(id), canvas = $('wave'), ctx = canvas.getContext('2d');
 const draftKey = 'yingmusic-segment-builder-draft';
@@ -9,10 +9,48 @@ async function hashBuffer(buffer) { return Array.from(new Uint8Array(await crypt
 // 关闭哈希校验时只按歌曲名匹配进度，方便重新载入同一首歌的编辑版本。
 function sourceMatchesDraft(draft, sourceName, sourceHash) { if(!draft) return false; return $('verifyHash').checked ? Boolean(sourceHash) && draft.sourceHash === sourceHash : draft.sourceName === sourceName }
 try { pendingDraft = JSON.parse(localStorage.getItem(draftKey) || 'null') } catch { localStorage.removeItem(draftKey) }
-function saveDraft() {
+const draftAudioKey = 'current';
+let draftDbPromise;
+function openDraftDb() {
+  draftDbPromise ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('yingmusic-segment-builder-audio', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('audio');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return draftDbPromise;
+}
+async function writeDraftAudio(draft, blob) {
+  if(!blob) return;
+  const db = await openDraftDb();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction('audio', 'readwrite');
+    transaction.objectStore('audio').put({ sourceName: draft.sourceName, sourceHash: draft.sourceHash, type: blob.type, data: blob }, draftAudioKey);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+async function readDraftAudio() {
+  const db = await openDraftDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('audio', 'readonly').objectStore('audio').get(draftAudioKey);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function saveDraft({ announce = true } = {}) {
   const draft = createDraft(true);
-  try { localStorage.setItem(draftKey, JSON.stringify(draft)); pendingDraft = draft; message('进度已暂存到此浏览器') }
-  catch(error) { message(`暂存失败：${error.message}`, true) }
+  try { localStorage.setItem(draftKey, JSON.stringify(draft)); pendingDraft = draft }
+  catch(error) { if(announce) message(`暂存失败：${error.message}`, true); return false }
+  try {
+    await writeDraftAudio(draft, state.sourceBlob);
+    if(announce) message('进度已暂存到此浏览器');
+    return true;
+  } catch {
+    if(announce) message('进度已暂存，但音频未能写入浏览器缓存', true);
+    return false;
+  }
 }
 // 分段 ID 只用于文件和 JSONL 关联，按时间顺序重排，避免随机 ID 造成进度错配。
 function renumberSegments() {
@@ -39,7 +77,7 @@ function createDraft(includeSession = false) {
 }
 // 导出的进度不依赖服务端临时会话，重新载入原音频后按开关规则恢复。
 function createPortableDraft() { return createDraft() }
-$('draftBtn').onclick = saveDraft;
+$('draftBtn').onclick = () => saveDraft();
 $('exportProgressBtn').onclick = async () => { try { const handle = await window.showSaveFilePicker({ suggestedName: `${state.sourceName.replace(/\.[^.]+$/, '') || 'segment'}_progress.json`, types: [{ description: '分段进度 JSON', accept: { 'application/json': ['.json'] } }] }), writer = await handle.createWritable(); await writer.write(JSON.stringify(createPortableDraft(), null, 2)); await writer.close(); message('进度已导出') } catch(error) { if(error.name !== 'AbortError') message(`导出进度失败：${error.message}`, true) } };
 $('importProgressBtn').onclick = () => $('progressFile').click();
 $('progressFile').onchange = async event => {
@@ -304,14 +342,61 @@ async function loadFile(file) {
     state.sessionId = result.sessionId;
     state.extension = result.extension || `.${file.name.split('.').pop().toLowerCase()}`;
     state.sourceHash = sourceHash;
+    state.sourceBlob = file;
     const restoreDraft = sourceMatchesDraft(pendingDraft, file.name, sourceHash);
     showLoadedAudio(file.name, file.type, result.url, restoreDraft ? pendingDraft : null);
     if(previousSessionId && previousSessionId !== result.sessionId) fetch(`/api/audio/${encodeURIComponent(previousSessionId)}`, { method: 'DELETE' }).catch(() => {});
-    if(restoreDraft) saveDraft();
+    if(restoreDraft) saveDraft({ announce: false });
     message(restoreDraft ? '已恢复暂存进度' : '拖拽选择片段，点击定位，滚轮缩放，右键拖动波形');
   } catch(e) { message(`音频载入失败：${e.message}`, true) }
 }
-async function restoreDraftAudio() { if(!pendingDraft?.sessionId || !pendingDraft.extension) return; try { const audioUrl = `/api/audio/${encodeURIComponent(pendingDraft.sessionId)}`, response = await fetch(audioUrl); if(!response.ok) throw Error('内存会话已失效，请重新载入歌曲'); state.audio = await new AudioContext().decodeAudioData(await response.arrayBuffer()); state.sessionId = pendingDraft.sessionId; state.sourceHash = pendingDraft.sourceHash || ''; state.extension = pendingDraft.extension; showLoadedAudio(pendingDraft.sourceName, '', audioUrl, pendingDraft); message('已从暂存恢复音频和分段进度') } catch(error) { message(`暂存音频恢复失败：${error.message}`, true) } }
+async function restoreDraftAudio() {
+  const draft = pendingDraft;
+  if(!draft?.sourceName) return;
+  if(draft.sessionId && draft.extension) {
+    try {
+      const audioUrl = `/api/audio/${encodeURIComponent(draft.sessionId)}?extension=${encodeURIComponent(draft.extension)}`, response = await fetch(audioUrl);
+      if(response.ok) {
+        const buffer = await response.arrayBuffer(), sourceType = response.headers.get('Content-Type') || '';
+        state.audio = await new AudioContext().decodeAudioData(buffer.slice(0));
+        state.sessionId = draft.sessionId;
+        state.sourceHash = draft.sourceHash || '';
+        state.extension = draft.extension;
+        state.sourceBlob = new Blob([buffer], { type: sourceType });
+        showLoadedAudio(draft.sourceName, sourceType, audioUrl, draft);
+        writeDraftAudio(draft, state.sourceBlob).catch(() => {});
+        message('已从暂存恢复音频和分段进度');
+        return;
+      }
+    } catch { }
+  }
+  try {
+    const cached = await readDraftAudio();
+    if(!cached?.data || !sourceMatchesDraft(draft, cached.sourceName, cached.sourceHash || '')) throw Error('浏览器中没有对应音频缓存');
+    const file = new File([cached.data], draft.sourceName, { type: cached.type || 'application/octet-stream' });
+    const form = new FormData();
+    form.append('audio', file);
+    const response = await fetch('/api/audio', { method: 'POST', body: form }), result = await response.json();
+    if(!response.ok || result.error) throw Error(result.error || '重新载入缓存音频失败');
+    const buffer = await cached.data.arrayBuffer();
+    state.audio = await new AudioContext().decodeAudioData(buffer.slice(0));
+    state.sessionId = result.sessionId;
+    state.sourceHash = $('verifyHash').checked ? cached.sourceHash || '' : '';
+    state.extension = result.extension;
+    state.sourceBlob = cached.data;
+    pendingDraft = { ...draft, sessionId: result.sessionId, extension: result.extension, sourceHash: state.sourceHash };
+    try { localStorage.setItem(draftKey, JSON.stringify(pendingDraft)) } catch { }
+    showLoadedAudio(draft.sourceName, cached.type || '', result.url, pendingDraft);
+    message('已从浏览器缓存恢复音频和分段进度');
+    return;
+  } catch { }
+  // 本地也没有音频缓存时保留分段，重新选择对应歌曲即可恢复并补建浏览器缓存。
+  pendingDraft = { ...draft, sessionId: null };
+  try { localStorage.setItem(draftKey, JSON.stringify(pendingDraft)) } catch { }
+  state.references = pendingDraft.references;
+  renderRefs();
+  message(`检测到歌曲“${pendingDraft.sourceName}”的暂存进度，请重新载入该音频以恢复分段`);
+}
 $('file').onchange = e => loadFile(e.target.files[0]); $('changeAudioBtn').onclick = () => { $('file').value = ''; $('file').click() }; $('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('drag') }; $('drop').ondragleave = () => $('drop').classList.remove('drag'); $('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('drag'); loadFile(e.dataTransfer.files[0]) };
 function timeAt(e) { const rect = canvas.getBoundingClientRect(), inset = Math.min(24, rect.width / 12), plotWidth = rect.width - inset * 2, position = Math.max(0, Math.min(1, (e.clientX - rect.left - inset) / plotWidth)); return Math.max(0, Math.min(state.duration, state.viewStart + position * state.duration / state.zoom)) }
 // 缩放时保持鼠标所在的时间点位置不变，方便精确定位
@@ -338,4 +423,4 @@ $('reverseSegments').onchange = renderSegments;
 async function writeTextFile(directory, name, text) { await writeBlobFile(directory, name, new Blob([text], { type: 'application/jsonl;charset=utf-8' })) }
 async function writeBlobFile(directory, name, blob) { const handle = await directory.getFileHandle(name, { create: true }), writer = await handle.createWritable(); await writer.write(blob); await writer.close() }
 async function readJsonl(file) { return (await file.text()).split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line)) }
-new ResizeObserver(resizeCanvas).observe(canvas); state.references = pendingDraft?.references || [{ id: 'reference-1', path: '', text: '' }]; renderRefs(); if(pendingDraft?.sessionId) restoreDraftAudio(); else if(pendingDraft?.sourceName) message(`检测到歌曲“${pendingDraft.sourceName}”的暂存进度，请重新载入该音频`);
+new ResizeObserver(resizeCanvas).observe(canvas); state.references = pendingDraft?.references || [{ id: 'reference-1', path: '', text: '' }]; renderRefs(); if(pendingDraft?.sourceName) restoreDraftAudio();

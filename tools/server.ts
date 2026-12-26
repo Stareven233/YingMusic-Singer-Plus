@@ -24,7 +24,7 @@ app.get("/favicon.ico", (context) => context.body(null, 204));
 
 app.get("/api/audio/:sessionId", async (context) => {
   const sessionId = context.req.param("sessionId");
-  const session = audioSessions.get(sessionId);
+  const session = await resolveAudioSession(sessionId, context.req.query("extension"));
   if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
 
   const audio = session.data;
@@ -79,12 +79,12 @@ app.delete("/api/audio/:sessionId", (context) => {
 });
 
 app.post("/api/cut", async (context) => {
-  const payload = await context.req.json<{ sessionId: string; start: number; end: number }>();
+  const payload = await context.req.json<{ sessionId: string; extension?: string; start: number; end: number }>();
   if (!Number.isFinite(payload.start) || !Number.isFinite(payload.end) || payload.start < 0 || payload.end <= payload.start) {
     return context.json({ error: "分段起止时间无效" }, 400);
   }
 
-  const session = audioSessions.get(payload.sessionId);
+  const session = await resolveAudioSession(payload.sessionId, payload.extension);
   if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
   const output = path.join(sessionsDir, `${randomUUID()}${session.extension}`);
   try {
@@ -164,6 +164,28 @@ function audioMimeType(extension: string): string {
     ".opus": "audio/ogg", ".aac": "audio/aac", ".aiff": "audio/aiff",
   };
   return mimeTypes[extension] ?? "application/octet-stream";
+}
+
+// 内存会话优先；找不到时只读复用旧版遗留在 .temp 中的缓存，不再复制文件。
+async function resolveAudioSession(sessionId: string, extension?: string): Promise<{ data: Buffer; extension: string } | null> {
+  const cached = audioSessions.get(sessionId);
+  if (cached) return cached;
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return null;
+
+  const requestedExtension = extension?.toLowerCase();
+  const extensions = requestedExtension && audioExtensions.has(requestedExtension)
+    ? [requestedExtension]
+    : [...audioExtensions];
+  for (const candidate of extensions) {
+    try {
+      const session = { data: await readFile(path.join(sessionsDir, `${sessionId}${candidate}`)), extension: candidate };
+      audioSessions.set(sessionId, session);
+      return session;
+    } catch {
+      // 继续尝试其他扩展名，全部不存在时按会话失效处理。
+    }
+  }
+  return null;
 }
 
 function cutArguments(target: string, start: number, end: number): string[] {
