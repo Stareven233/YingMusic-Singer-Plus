@@ -38,6 +38,11 @@
             <div class="song-meta" id="songMeta"></div>
           </div>
           <button class="secondary" id="changeAudioBtn" type="button">更换音频</button>
+          <label class="toggle" for="verifyHash">
+            <input id="verifyHash" type="checkbox" checked>
+            <span class="toggle-track" aria-hidden="true"></span>
+            <span>是否校验哈希</span>
+          </label>
         </div>
         <div class="wave-wrap" id="waveWrap"><canvas id="wave"></canvas>
           <div class="timebar"><span id="timeStart">00:00</span><span id="durationLabel">00:00</span></div>

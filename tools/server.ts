@@ -8,6 +8,8 @@ import { spawn } from "node:child_process";
 const app = new Hono();
 const toolsDir = import.meta.dir;
 const sessionsDir = path.join(toolsDir, ".temp");
+// 歌曲只在内存中保留一份，载入时不再往 .temp 复制整首音频。
+const audioSessions = new Map<string, { data: Buffer; extension: string }>();
 const audioExtensions = new Set([
   ".wav", ".flac", ".mp3", ".m4a", ".mp4", ".3gp", ".ogg", ".opus",
   ".webm", ".mka", ".mkv", ".aac", ".wma", ".caf", ".aiff",
@@ -22,43 +24,39 @@ app.get("/favicon.ico", (context) => context.body(null, 204));
 
 app.get("/api/audio/:sessionId", async (context) => {
   const sessionId = context.req.param("sessionId");
-  const extension = context.req.query("extension")?.toLowerCase();
-  if (!extension || !audioExtensions.has(extension)) return context.json({ error: "音频会话无效，请重新载入歌曲" }, 404);
-  const target = sessionPath(sessionId, extension);
-  try {
-    const audio = await readFile(target);
-    const rangeHeader = context.req.header("range");
-    const headers = new Headers({
-      "Accept-Ranges": "bytes",
-      "Content-Type": audioMimeType(extension),
-    });
-    if (!rangeHeader) {
-      headers.set("Content-Length", String(audio.length));
-      return new Response(audio, { headers });
-    }
+  const session = audioSessions.get(sessionId);
+  if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
 
-    const range = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
-    if (!range || audio.length === 0) {
-      headers.set("Content-Range", `bytes */${audio.length}`);
-      return new Response(null, { status: 416, headers });
-    }
-
-    const suffixLength = range[1] ? null : Number(range[2]);
-    const start = suffixLength === null ? Number(range[1]) : Math.max(0, audio.length - suffixLength);
-    const requestedEnd = range[2] && suffixLength === null ? Number(range[2]) : audio.length - 1;
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start >= audio.length || requestedEnd < start) {
-      headers.set("Content-Range", `bytes */${audio.length}`);
-      return new Response(null, { status: 416, headers });
-    }
-
-    const end = Math.min(requestedEnd, audio.length - 1);
-    const chunk = audio.subarray(start, end + 1);
-    headers.set("Content-Length", String(chunk.length));
-    headers.set("Content-Range", `bytes ${start}-${end}/${audio.length}`);
-    return new Response(chunk, { status: 206, headers });
-  } catch {
-    return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
+  const audio = session.data;
+  const rangeHeader = context.req.header("range");
+  const headers = new Headers({
+    "Accept-Ranges": "bytes",
+    "Content-Type": audioMimeType(session.extension),
+  });
+  if (!rangeHeader) {
+    headers.set("Content-Length", String(audio.length));
+    return new Response(audio, { headers });
   }
+
+  const range = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+  if (!range || audio.length === 0) {
+    headers.set("Content-Range", `bytes */${audio.length}`);
+    return new Response(null, { status: 416, headers });
+  }
+
+  const suffixLength = range[1] ? null : Number(range[2]);
+  const start = suffixLength === null ? Number(range[1]) : Math.max(0, audio.length - suffixLength);
+  const requestedEnd = range[2] && suffixLength === null ? Number(range[2]) : audio.length - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start >= audio.length || requestedEnd < start) {
+    headers.set("Content-Range", `bytes */${audio.length}`);
+    return new Response(null, { status: 416, headers });
+  }
+
+  const end = Math.min(requestedEnd, audio.length - 1);
+  const chunk = audio.subarray(start, end + 1);
+  headers.set("Content-Length", String(chunk.length));
+  headers.set("Content-Range", `bytes ${start}-${end}/${audio.length}`);
+  return new Response(chunk, { status: 206, headers });
 });
 
 app.post("/api/audio", async (context) => {
@@ -70,23 +68,28 @@ app.post("/api/audio", async (context) => {
   if (!audioExtensions.has(extension)) return context.json({ error: `不支持的音频格式 ${extension}` }, 400);
 
   const sessionId = randomUUID();
-  const target = sessionPath(sessionId, extension);
-  await writeFile(target, Buffer.from(await audio.arrayBuffer()));
-  return context.json({ sessionId, extension, url: `/api/audio/${sessionId}?extension=${encodeURIComponent(extension)}`, name: path.basename(audio.name) });
+  const name = path.basename(audio.name);
+  audioSessions.set(sessionId, { data: Buffer.from(await audio.arrayBuffer()), extension });
+  return context.json({ sessionId, extension, url: `/api/audio/${sessionId}`, name });
+});
+
+app.delete("/api/audio/:sessionId", (context) => {
+  audioSessions.delete(context.req.param("sessionId"));
+  return context.body(null, 204);
 });
 
 app.post("/api/cut", async (context) => {
-  const payload = await context.req.json<{ sessionId: string; extension: string; start: number; end: number }>();
+  const payload = await context.req.json<{ sessionId: string; start: number; end: number }>();
   if (!Number.isFinite(payload.start) || !Number.isFinite(payload.end) || payload.start < 0 || payload.end <= payload.start) {
     return context.json({ error: "分段起止时间无效" }, 400);
   }
 
-  const extension = payload.extension?.toLowerCase();
-  if (!extension || !audioExtensions.has(extension)) return context.json({ error: "音频会话无效，请重新载入歌曲" }, 404);
-  const source = sessionPath(payload.sessionId, extension);
-  const output = path.join(sessionsDir, `${randomUUID()}${extension}`);
+  const session = audioSessions.get(payload.sessionId);
+  if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
+  const output = path.join(sessionsDir, `${randomUUID()}${session.extension}`);
   try {
-    await runFfmpeg(cutArguments(source, output, payload.start, payload.end));
+    // 内存中的源音频直接通过 stdin 管道交给 ffmpeg，避免再次写入 .temp。
+    await runFfmpeg(cutArguments(output, payload.start, payload.end), session.data);
     return new Response(await readFile(output), {
       headers: {
         "Content-Type": "application/octet-stream",
@@ -149,11 +152,6 @@ if (process.platform === "win32") {
   spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", windowsHide: true, detached: true }).unref();
 }
 
-function sessionPath(sessionId: string, extension: string): string {
-  if (!/^[0-9a-f-]{36}$/i.test(sessionId) || !audioExtensions.has(extension)) throw new Error("无效的音频会话");
-  return path.join(sessionsDir, `${sessionId}${extension}`);
-}
-
 function audioFileExtension(filename: string): string {
   const extension = path.extname(filename).toLowerCase();
   return audioExtensions.has(extension) ? extension : ".wav";
@@ -168,7 +166,7 @@ function audioMimeType(extension: string): string {
   return mimeTypes[extension] ?? "application/octet-stream";
 }
 
-function cutArguments(source: string, target: string, start: number, end: number): string[] {
+function cutArguments(target: string, start: number, end: number): string[] {
   const extension = path.extname(target).toLowerCase();
   const codecs: Record<string, string[]> = {
     ".wav": ["-c:a", "pcm_s16le"],
@@ -189,7 +187,8 @@ function cutArguments(source: string, target: string, start: number, end: number
   };
   const codec = codecs[extension];
   if (!codec) throw new Error(`暂不支持输出格式 ${extension}`);
-  return ["-ss", start.toFixed(6), "-i", source, "-t", (end - start).toFixed(6), ...codec, target];
+  // 管道输入无法可靠跳转，改为从输出端精确截取目标区间。
+  return ["-i", "pipe:0", "-ss", start.toFixed(6), "-t", (end - start).toFixed(6), ...codec, target];
 }
 
 function stitchArguments(
@@ -208,17 +207,24 @@ function stitchArguments(
   return [...args, "-filter_complex", filters.join(";"), "-map", "[out]", "-c:a", "flac", output];
 }
 
-function runFfmpeg(args: string[]): Promise<void> {
+function runFfmpeg(args: string[], input?: Buffer): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
       windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: [input ? "pipe" : "ignore", "ignore", "pipe"],
     });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => { stderr += chunk; });
     child.on("error", reject);
     child.on("close", (code) => code === 0 ? resolve() : reject(new Error(stderr.trim() || "ffmpeg 执行失败")));
+    if (input) {
+      // ffmpeg 提前退出时忽略 stdin 的 EPIPE，保留它输出的真实错误。
+      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") reject(error);
+      });
+      child.stdin.end(input);
+    }
   });
 }
 

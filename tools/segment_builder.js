@@ -5,6 +5,9 @@ const draftKey = 'yingmusic-segment-builder-draft';
 let pendingDraft = null;
 const fmt = value => { const m = Math.floor(value / 60), s = value % 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}` };
 function message(text, error = false) { $('status').textContent = text; $('status').className = `status${error ? ' error' : ''}` }
+async function hashBuffer(buffer) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('') }
+// 关闭哈希校验时只按歌曲名匹配进度，方便重新载入同一首歌的编辑版本。
+function sourceMatchesDraft(draft, sourceName, sourceHash) { if(!draft) return false; return $('verifyHash').checked ? Boolean(sourceHash) && draft.sourceHash === sourceHash : draft.sourceName === sourceName }
 try { pendingDraft = JSON.parse(localStorage.getItem(draftKey) || 'null') } catch { localStorage.removeItem(draftKey) }
 function saveDraft() {
   const draft = createDraft(true);
@@ -34,12 +37,28 @@ function createDraft(includeSession = false) {
     selectionStart: state.selectionStart,
   };
 }
-// 导出的进度不依赖服务端临时会话，重新载入原音频后按哈希恢复。
+// 导出的进度不依赖服务端临时会话，重新载入原音频后按开关规则恢复。
 function createPortableDraft() { return createDraft() }
 $('draftBtn').onclick = saveDraft;
 $('exportProgressBtn').onclick = async () => { try { const handle = await window.showSaveFilePicker({ suggestedName: `${state.sourceName.replace(/\.[^.]+$/, '') || 'segment'}_progress.json`, types: [{ description: '分段进度 JSON', accept: { 'application/json': ['.json'] } }] }), writer = await handle.createWritable(); await writer.write(JSON.stringify(createPortableDraft(), null, 2)); await writer.close(); message('进度已导出') } catch(error) { if(error.name !== 'AbortError') message(`导出进度失败：${error.message}`, true) } };
 $('importProgressBtn').onclick = () => $('progressFile').click();
-$('progressFile').onchange = async event => { const file = event.target.files[0]; event.target.value = ''; if(!file) return; try { const draft = JSON.parse(await file.text()); if(draft.version !== 3 || !Array.isArray(draft.segments) || !Array.isArray(draft.references) || typeof draft.sourceHash !== 'string') throw Error('进度文件格式无效'); pendingDraft = { ...draft, sessionId: null }; if(state.audio && state.sourceHash === draft.sourceHash) { showLoadedAudio(draft.sourceName, '', state.preview.src, pendingDraft); message('进度已导入并应用') } else { if(!state.audio) { state.references = draft.references; renderRefs() } message(`已导入“${draft.sourceName || '歌曲'}”的进度，请载入对应音频以恢复分段`) } } catch(error) { message(`导入进度失败：${error.message}`, true) } };
+$('progressFile').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if(!file) return;
+  try {
+    const draft = JSON.parse(await file.text());
+    if(draft.version !== 3 || !Array.isArray(draft.segments) || !Array.isArray(draft.references) || typeof draft.sourceHash !== 'string') throw Error('进度文件格式无效');
+    pendingDraft = { ...draft, sessionId: null };
+    if(state.audio && sourceMatchesDraft(draft, state.sourceName, state.sourceHash)) {
+      showLoadedAudio(draft.sourceName, '', state.preview.src, pendingDraft);
+      message('进度已导入并应用');
+    } else {
+      if(!state.audio) { state.references = draft.references; renderRefs() }
+      message(`已导入“${draft.sourceName || '歌曲'}”的进度，请载入对应音频以恢复分段`);
+    }
+  } catch(error) { message(`导入进度失败：${error.message}`, true) }
+};
 function resizeCanvas() { if(!state.audio) return; const ratio = devicePixelRatio || 1, rect = canvas.getBoundingClientRect(); canvas.width = rect.width * ratio; canvas.height = rect.height * ratio; ctx.setTransform(ratio, 0, 0, ratio, 0, 0); drawWave() }
 function drawWave() { if(!state.audio) return; const w = canvas.clientWidth, h = canvas.clientHeight; if(!w || !h) return; const inset = Math.min(24, w / 12), plotWidth = w - inset * 2, visibleDuration = state.duration / state.zoom, viewEnd = state.viewStart + visibleDuration, data = state.audio.getChannelData(0), sampleRate = state.audio.sampleRate, mid = h / 2; const xAt = time => inset + (time - state.viewStart) / visibleDuration * plotWidth; ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#f7f9f5'; ctx.fillRect(0, 0, w, h); ctx.save(); ctx.beginPath(); ctx.rect(inset, 0, plotWidth, h); ctx.clip(); ctx.strokeStyle = '#b5c69e'; ctx.lineWidth = 1; ctx.beginPath(); for(let x = 0; x < plotWidth; x++) { const from = Math.max(0, Math.floor((state.viewStart + x / plotWidth * visibleDuration) * sampleRate)), to = Math.min(data.length, Math.max(from + 1, Math.ceil((state.viewStart + (x + 1) / plotWidth * visibleDuration) * sampleRate))); let min = 1, max = -1; for(let i = from; i < to; i++) { min = Math.min(min, data[i]); max = Math.max(max, data[i]) } ctx.moveTo(inset + x, mid + min * mid * .82); ctx.lineTo(inset + x, mid + max * mid * .82) } ctx.stroke(); for(const seg of state.segments) { const x1 = xAt(seg.start), x2 = xAt(seg.end); ctx.fillStyle = '#93b67535'; ctx.fillRect(x1, 0, x2 - x1, h); ctx.strokeStyle = '#83a364'; ctx.lineWidth = 1; ctx.strokeRect(x1 + .5, 1, x2 - x1 - 1, h - 2) } if(state.dragStart !== null) { const a = xAt(Math.min(state.dragStart, state.playhead)), b = xAt(Math.max(state.dragStart, state.playhead)); ctx.fillStyle = '#bddb7c60'; ctx.fillRect(a, 0, b - a, h) } if(state.selectionStart !== null) { const sx = xAt(state.selectionStart); ctx.strokeStyle = '#d18a45'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke(); ctx.setLineDash([]) } const px = xAt(state.playhead); ctx.strokeStyle = '#3a5643'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke(); ctx.restore(); ctx.fillStyle = '#dfe5db'; ctx.fillRect(0, 0, inset, h); ctx.fillRect(w - inset, 0, inset, h); $('zoomLevel').textContent = `${state.zoom.toFixed(state.zoom < 2 ? 1 : 0)}×`; $('timeStart').textContent = fmt(state.viewStart); $('durationLabel').textContent = fmt(viewEnd) }
 // 粘贴时只清理剪贴板末尾空白，保留选区外已有歌词
@@ -222,7 +241,7 @@ $('exportBtn').onclick = async () => {
     });
     for (const plan of plans) {
       const { segment, id } = plan;
-      const cut = await fetch('/api/cut', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: state.sessionId, extension: state.extension, start: segment.start, end: segment.end }) });
+      const cut = await fetch('/api/cut', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: state.sessionId, start: segment.start, end: segment.end }) });
       if(!cut.ok) { const error = await cut.json(); throw Error(error.error || '音频切片失败') }
       const filename = `${id}${state.extension}`, fileHandle = await exportDir.getFileHandle(filename, { create: true }), writer = await fileHandle.createWritable();
       await writer.write(await cut.blob());
@@ -268,8 +287,31 @@ $('importBtn').onclick = async () => {
     message(`已拼接 ${rows.length} 个推理片段，静音填充未覆盖区间`);
   } catch(e) { if(e.name === 'AbortError') return; message(`拼接失败：${e.message}`, true) }
 };
-async function loadFile(file) { if(!file) return; try { message('正在读取音频…'); const buffer = await file.arrayBuffer(), sourceHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join(''); state.audio = await new AudioContext().decodeAudioData(buffer.slice(0)); const form = new FormData(); form.append('audio', file); const response = await fetch('/api/audio', { method: 'POST', body: form }); const result = await response.json(); if(result.error) throw Error(result.error); state.sessionId = result.sessionId; state.extension = result.extension || `.${file.name.split('.').pop().toLowerCase()}`; state.sourceHash = sourceHash; const restoreDraft = pendingDraft?.sourceHash === sourceHash; showLoadedAudio(file.name, file.type, result.url, restoreDraft ? pendingDraft : null); if(restoreDraft) saveDraft(); message(restoreDraft ? '已恢复暂存进度' : '拖拽选择片段，点击定位，滚轮缩放，右键拖动波形') } catch(e) { message(`音频载入失败：${e.message}`, true) } }
-async function restoreDraftAudio() { if(!pendingDraft?.sessionId || !pendingDraft.extension) return; try { const audioUrl = `/api/audio/${encodeURIComponent(pendingDraft.sessionId)}?extension=${encodeURIComponent(pendingDraft.extension)}`, response = await fetch(audioUrl); if(!response.ok) throw Error('Hono 未找到暂存的音频文件'); state.audio = await new AudioContext().decodeAudioData(await response.arrayBuffer()); state.sessionId = pendingDraft.sessionId; state.sourceHash = pendingDraft.sourceHash || ''; state.extension = pendingDraft.extension; showLoadedAudio(pendingDraft.sourceName, '', audioUrl, pendingDraft); message('已从暂存恢复音频和分段进度') } catch(error) { message(`暂存音频恢复失败：${error.message}`, true) } }
+async function loadFile(file) {
+  if(!file) return;
+  const previousSessionId = state.sessionId;
+  try {
+    message('正在读取音频…');
+    const buffer = await file.arrayBuffer();
+    // 关闭哈希校验时不计算 SHA-256，进度恢复只比较歌曲名。
+    const sourceHash = $('verifyHash').checked ? await hashBuffer(buffer) : '';
+    state.audio = await new AudioContext().decodeAudioData(buffer.slice(0));
+    const form = new FormData();
+    form.append('audio', file);
+    const response = await fetch('/api/audio', { method: 'POST', body: form });
+    const result = await response.json();
+    if(result.error) throw Error(result.error);
+    state.sessionId = result.sessionId;
+    state.extension = result.extension || `.${file.name.split('.').pop().toLowerCase()}`;
+    state.sourceHash = sourceHash;
+    const restoreDraft = sourceMatchesDraft(pendingDraft, file.name, sourceHash);
+    showLoadedAudio(file.name, file.type, result.url, restoreDraft ? pendingDraft : null);
+    if(previousSessionId && previousSessionId !== result.sessionId) fetch(`/api/audio/${encodeURIComponent(previousSessionId)}`, { method: 'DELETE' }).catch(() => {});
+    if(restoreDraft) saveDraft();
+    message(restoreDraft ? '已恢复暂存进度' : '拖拽选择片段，点击定位，滚轮缩放，右键拖动波形');
+  } catch(e) { message(`音频载入失败：${e.message}`, true) }
+}
+async function restoreDraftAudio() { if(!pendingDraft?.sessionId || !pendingDraft.extension) return; try { const audioUrl = `/api/audio/${encodeURIComponent(pendingDraft.sessionId)}`, response = await fetch(audioUrl); if(!response.ok) throw Error('内存会话已失效，请重新载入歌曲'); state.audio = await new AudioContext().decodeAudioData(await response.arrayBuffer()); state.sessionId = pendingDraft.sessionId; state.sourceHash = pendingDraft.sourceHash || ''; state.extension = pendingDraft.extension; showLoadedAudio(pendingDraft.sourceName, '', audioUrl, pendingDraft); message('已从暂存恢复音频和分段进度') } catch(error) { message(`暂存音频恢复失败：${error.message}`, true) } }
 $('file').onchange = e => loadFile(e.target.files[0]); $('changeAudioBtn').onclick = () => { $('file').value = ''; $('file').click() }; $('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('drag') }; $('drop').ondragleave = () => $('drop').classList.remove('drag'); $('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('drag'); loadFile(e.dataTransfer.files[0]) };
 function timeAt(e) { const rect = canvas.getBoundingClientRect(), inset = Math.min(24, rect.width / 12), plotWidth = rect.width - inset * 2, position = Math.max(0, Math.min(1, (e.clientX - rect.left - inset) / plotWidth)); return Math.max(0, Math.min(state.duration, state.viewStart + position * state.duration / state.zoom)) }
 // 缩放时保持鼠标所在的时间点位置不变，方便精确定位

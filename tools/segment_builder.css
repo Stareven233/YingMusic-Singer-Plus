@@ -274,15 +274,26 @@ button:disabled {
     min-width: 0
 }
 
+.song .toggle {
+    flex: 0 0 auto;
+    white-space: nowrap
+}
+
 .song-name {
     font-size: 13px;
-    font-weight: 600
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
 }
 
 .song-meta {
     font-size: 11px;
     color: #869089;
-    margin-top: 4px
+    margin-top: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
 }
 
 .wave-wrap {
@@ -789,6 +800,19 @@ canvas {
 }
 
 @media(max-width:700px) {
+    .song {
+        flex-wrap: wrap;
+        gap: 8px 10px
+    }
+
+    .song-info {
+        min-width: calc(100% - 47px)
+    }
+
+    .song>button {
+        margin-left: auto
+    }
+
     .lyric-dialog {
         width: calc(100vw - 20px);
         max-height: calc(100vh - 20px)
