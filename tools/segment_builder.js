@@ -6,8 +6,8 @@ let pendingDraft = null;
 const fmt = value => { const m = Math.floor(value / 60), s = value % 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}` };
 function message(text, error = false) { $('status').textContent = text; $('status').className = `status${error ? ' error' : ''}` }
 async function hashBuffer(buffer) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)), byte => byte.toString(16).padStart(2, '0')).join('') }
-// 关闭哈希校验时只按歌曲名匹配进度，方便重新载入同一首歌的编辑版本。
-function sourceMatchesDraft(draft, sourceName, sourceHash) { if(!draft) return false; return $('verifyHash').checked ? Boolean(sourceHash) && draft.sourceHash === sourceHash : draft.sourceName === sourceName }
+// 关闭校验时不限制音频来源，任意新歌曲都可以直接套用当前进度。
+function sourceMatchesDraft(draft, sourceHash) { if(!draft) return false; return $('verifyHash').checked ? Boolean(sourceHash) && draft.sourceHash === sourceHash : true }
 try { pendingDraft = JSON.parse(localStorage.getItem(draftKey) || 'null') } catch { localStorage.removeItem(draftKey) }
 const draftAudioKey = 'current';
 let draftDbPromise;
@@ -88,7 +88,7 @@ $('progressFile').onchange = async event => {
     const draft = JSON.parse(await file.text());
     if(draft.version !== 3 || !Array.isArray(draft.segments) || !Array.isArray(draft.references) || typeof draft.sourceHash !== 'string') throw Error('进度文件格式无效');
     pendingDraft = { ...draft, sessionId: null };
-    if(state.audio && sourceMatchesDraft(draft, state.sourceName, state.sourceHash)) {
+    if(state.audio && sourceMatchesDraft(draft, state.sourceHash)) {
       showLoadedAudio(draft.sourceName, '', state.preview.src, pendingDraft);
       message('进度已导入并应用');
     } else {
@@ -331,7 +331,7 @@ async function loadFile(file) {
   try {
     message('正在读取音频…');
     const buffer = await file.arrayBuffer();
-    // 关闭哈希校验时不计算 SHA-256，进度恢复只比较歌曲名。
+    // 关闭校验时不计算 SHA-256，也不再按歌曲名筛选暂存进度。
     const sourceHash = $('verifyHash').checked ? await hashBuffer(buffer) : '';
     state.audio = await new AudioContext().decodeAudioData(buffer.slice(0));
     const form = new FormData();
@@ -343,7 +343,7 @@ async function loadFile(file) {
     state.extension = result.extension || `.${file.name.split('.').pop().toLowerCase()}`;
     state.sourceHash = sourceHash;
     state.sourceBlob = file;
-    const restoreDraft = sourceMatchesDraft(pendingDraft, file.name, sourceHash);
+    const restoreDraft = sourceMatchesDraft(pendingDraft, sourceHash);
     showLoadedAudio(file.name, file.type, result.url, restoreDraft ? pendingDraft : null);
     if(previousSessionId && previousSessionId !== result.sessionId) fetch(`/api/audio/${encodeURIComponent(previousSessionId)}`, { method: 'DELETE' }).catch(() => {});
     if(restoreDraft) saveDraft({ announce: false });
@@ -372,7 +372,7 @@ async function restoreDraftAudio() {
   }
   try {
     const cached = await readDraftAudio();
-    if(!cached?.data || !sourceMatchesDraft(draft, cached.sourceName, cached.sourceHash || '')) throw Error('浏览器中没有对应音频缓存');
+    if(!cached?.data || !sourceMatchesDraft(draft, cached.sourceHash || '')) throw Error('浏览器中没有对应音频缓存');
     const file = new File([cached.data], draft.sourceName, { type: cached.type || 'application/octet-stream' });
     const form = new FormData();
     form.append('audio', file);

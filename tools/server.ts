@@ -2,20 +2,21 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/bun";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
 const app = new Hono();
 const toolsDir = import.meta.dir;
-const sessionsDir = path.join(toolsDir, ".temp");
-// 歌曲只在内存中保留一份，载入时不再往 .temp 复制整首音频。
+const workDir = path.join(tmpdir(), "yingmusic-segment-builder");
+// 源音频只存内存；FFmpeg 中间文件放系统临时目录，项目内不再写音频缓存。
 const audioSessions = new Map<string, { data: Buffer; extension: string }>();
 const audioExtensions = new Set([
   ".wav", ".flac", ".mp3", ".m4a", ".mp4", ".3gp", ".ogg", ".opus",
   ".webm", ".mka", ".mkv", ".aac", ".wma", ".caf", ".aiff",
 ]);
 
-await mkdir(sessionsDir, { recursive: true });
+await mkdir(workDir, { recursive: true });
 
 app.get("/", serveStatic({ root: toolsDir, path: "/segment_builder.html" }));
 app.get("/segment_builder.css", serveStatic({ root: toolsDir, path: "/segment_builder.css" }));
@@ -24,7 +25,7 @@ app.get("/favicon.ico", (context) => context.body(null, 204));
 
 app.get("/api/audio/:sessionId", async (context) => {
   const sessionId = context.req.param("sessionId");
-  const session = await resolveAudioSession(sessionId, context.req.query("extension"));
+  const session = audioSessions.get(sessionId);
   if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
 
   const audio = session.data;
@@ -79,16 +80,16 @@ app.delete("/api/audio/:sessionId", (context) => {
 });
 
 app.post("/api/cut", async (context) => {
-  const payload = await context.req.json<{ sessionId: string; extension?: string; start: number; end: number }>();
+  const payload = await context.req.json<{ sessionId: string; start: number; end: number }>();
   if (!Number.isFinite(payload.start) || !Number.isFinite(payload.end) || payload.start < 0 || payload.end <= payload.start) {
     return context.json({ error: "分段起止时间无效" }, 400);
   }
 
-  const session = await resolveAudioSession(payload.sessionId, payload.extension);
+  const session = audioSessions.get(payload.sessionId);
   if (!session) return context.json({ error: "音频会话已失效，请重新载入歌曲" }, 404);
-  const output = path.join(sessionsDir, `${randomUUID()}${session.extension}`);
+  const output = path.join(workDir, `${randomUUID()}${session.extension}`);
   try {
-    // 内存中的源音频直接通过 stdin 管道交给 ffmpeg，避免再次写入 .temp。
+    // 内存中的源音频直接通过 stdin 管道交给 ffmpeg，不再额外复制源文件。
     await runFfmpeg(cutArguments(output, payload.start, payload.end), session.data);
     return new Response(await readFile(output), {
       headers: {
@@ -119,14 +120,14 @@ app.post("/api/stitch", async (context) => {
       if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start) {
         throw new Error(`片段 ${item.id} 的时间无效`);
       }
-      const inputPath = path.join(sessionsDir, `${randomUUID()}${audioFileExtension(file.name)}`);
+      const inputPath = path.join(workDir, `${randomUUID()}${audioFileExtension(file.name)}`);
       await writeFile(inputPath, Buffer.from(await file.arrayBuffer()));
       inputs.push(inputPath);
       chunks.push({ ...item, input: inputs.length - 1 });
     }
 
     const duration = Math.max(...timeline.map((item) => item.song_duration), ...timeline.map((item) => item.end));
-    const output = path.join(sessionsDir, `${randomUUID()}_stitched.flac`);
+    const output = path.join(workDir, `${randomUUID()}_stitched.flac`);
     try {
       await runFfmpeg(stitchArguments(inputs, chunks, duration, output));
       const audio = await readFile(output);
@@ -164,28 +165,6 @@ function audioMimeType(extension: string): string {
     ".opus": "audio/ogg", ".aac": "audio/aac", ".aiff": "audio/aiff",
   };
   return mimeTypes[extension] ?? "application/octet-stream";
-}
-
-// 内存会话优先；找不到时只读复用旧版遗留在 .temp 中的缓存，不再复制文件。
-async function resolveAudioSession(sessionId: string, extension?: string): Promise<{ data: Buffer; extension: string } | null> {
-  const cached = audioSessions.get(sessionId);
-  if (cached) return cached;
-  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return null;
-
-  const requestedExtension = extension?.toLowerCase();
-  const extensions = requestedExtension && audioExtensions.has(requestedExtension)
-    ? [requestedExtension]
-    : [...audioExtensions];
-  for (const candidate of extensions) {
-    try {
-      const session = { data: await readFile(path.join(sessionsDir, `${sessionId}${candidate}`)), extension: candidate };
-      audioSessions.set(sessionId, session);
-      return session;
-    } catch {
-      // 继续尝试其他扩展名，全部不存在时按会话失效处理。
-    }
-  }
-  return null;
 }
 
 function cutArguments(target: string, start: number, end: number): string[] {
